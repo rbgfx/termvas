@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "pty"
 require "stringio"
 
 RSpec.describe Termvas do
@@ -190,7 +191,45 @@ RSpec.describe Termvas do
   it "estimates cell pixels and accepts environment overrides" do
     terminal = Termvas::Terminal.new(env: { "TERMVAS_CELL_WIDTH" => "10", "TERMVAS_CELL_HEIGHT" => "20" })
     expect(terminal.cell_size).to eq([10, 20])
-    expect(Termvas::Terminal.new(env: { "TERMVAS_CELL_WIDTH" => "0" }).cell_size).to eq([8, 16])
+    expect(Termvas::Terminal.new(env: { "TERMVAS_CELL_WIDTH" => "0" }, input: StringIO.new).cell_size).to eq([8, 16])
+  end
+
+  it "uses the cell size that the terminal reports" do
+    PTY.open do |_master, slave|
+      slave.winsize = [20, 50, 500, 360]
+
+      expect(Termvas::Terminal.new(input: slave, env: {}).cell_size).to eq([10, 18])
+      expect(Termvas::Terminal.new(input: slave, env: { "TERMVAS_CELL_WIDTH" => "7" }).cell_size).to eq([7, 18])
+    end
+  end
+
+  it "fits image protocols to the terminal area in pixels" do
+    input = Struct.new(:winsize).new([5, 10])
+    output = StringIO.new
+    backend = Termvas::Backend.new(320, 64, protocol: :kitty, tmux: false, output: output, input: input, alt_screen: false)
+    backend.set_pixels("\0".b * (320 * 64 * 4))
+
+    expect(output.string).to include("s=80,v=16,")
+  ensure
+    backend&.close
+  end
+
+  it "maps the mouse to framebuffer pixels when the frame is scaled" do
+    { blocks: [40.0, 32.0], kitty: [50.0, 40.0] }.each do |protocol, position|
+      input = Class.new do
+        def initialize = @bytes = "\e[<0;6;3M\e[<0;11;3m"
+        def winsize = [5, 10]
+        def tty? = false
+        def read_nonblock(_size, exception:) = @bytes.tap { @bytes = nil }
+      end.new
+      backend = Termvas::Backend.new(80, 80, protocol: protocol, output: StringIO.new, input: input, alt_screen: false)
+      backend.set_pixels("\0".b * (80 * 80 * 4))
+      press, release = backend.poll_events
+
+      expect([press.type, press.x, press.y]).to eq([:mouse_press, *position])
+      expect(release.type).to eq(:mouse_release)
+      backend.close
+    end
   end
 
   it "presents changed frames through an rbgl window" do

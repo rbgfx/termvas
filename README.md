@@ -85,15 +85,18 @@ load with <code>require "termvas"</code> alone. The optional RBGL backend is
 available from <code>require "termvas/rbgl"</code>.
 
 <code>Termvas::Terminal#size</code> returns <code>[columns, rows]</code>.
-<code>#cell_size</code> returns estimated pixel dimensions as
-<code>[width, height]</code> (8 × 16 by default). Set
-<code>TERMVAS_CELL_WIDTH</code> and <code>TERMVAS_CELL_HEIGHT</code> to tune the
-estimate; sizing does not query the terminal.
+<code>#cell_size</code> returns the cell dimensions in pixels as
+<code>[width, height]</code>. It uses the window size that the terminal reports
+to the operating system and falls back to 8 × 16. Set
+<code>TERMVAS_CELL_WIDTH</code> and <code>TERMVAS_CELL_HEIGHT</code> to override
+it.
 
 ## Terminal notes
 
 <code>fit: :contain</code> is the default and reduces oversized frames to the
-terminal cell area. Use <code>fit: :none</code> to keep the source size.
+terminal area: one column by half a row per pixel for half blocks, and
+<code>#cell_size</code> pixels per cell for the image protocols. Mouse events
+always use the coordinates of the original frame. Use <code>fit: :none</code> to keep the source size.
 
 Inside tmux, Kitty and Sixel output uses DCS passthrough and requires
 <code>allow-passthrough on</code> in tmux.

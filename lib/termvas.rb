@@ -330,6 +330,10 @@ module Termvas
   end
 
   class Terminal
+    # TIOCGWINSZ
+    WINDOW_SIZE_REQUEST = RUBY_PLATFORM.include?("linux") ? 0x5413 : 0x40087468
+    private_constant :WINDOW_SIZE_REQUEST
+
     attr_reader :input, :output
 
     def initialize(input: $stdin, output: $stdout, alt_screen: true, tmux: false, env: ENV)
@@ -355,7 +359,8 @@ module Termvas
     end
 
     def cell_size
-      [environment_dimension("TERMVAS_CELL_WIDTH", 8), environment_dimension("TERMVAS_CELL_HEIGHT", 16)]
+      width, height = reported_cell_size || [8, 16]
+      [environment_dimension("TERMVAS_CELL_WIDTH", width), environment_dimension("TERMVAS_CELL_HEIGHT", height)]
     end
 
     def open
@@ -408,6 +413,18 @@ module Termvas
     end
 
     private
+
+    def reported_cell_size
+      size = [0, 0, 0, 0].pack("S4")
+      @input.ioctl(WINDOW_SIZE_REQUEST, size)
+      rows, columns, width, height = size.unpack("S4")
+      return unless rows.positive? && columns.positive?
+
+      cell = [width / columns, height / rows]
+      cell if cell.all?(&:positive?)
+    rescue SystemCallError, IOError, NoMethodError, NotImplementedError
+      nil
+    end
 
     def install_signal_handlers
       handlers = { "WINCH" => proc { @resized = true }, "INT" => proc { restore }, "TERM" => proc { restore } }

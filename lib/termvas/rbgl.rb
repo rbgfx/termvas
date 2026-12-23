@@ -67,9 +67,9 @@ module Termvas
     def set_pixels(bytes, width = @width, height = @height)
       bytes = validate_rgba_buffer(bytes, width, height)
       width, height = Integer(width), Integer(height)
+      source_size = [width, height]
       if @fit == :contain
-        columns, rows = @terminal.size
-        target_width, target_height = Scaler.contain(width, height, columns, rows)
+        target_width, target_height = display_size(width, height)
         bytes, width, height = Scaler.nearest(bytes, width, height, target_width, target_height)
       end
       if @previous_size && @previous_size != [width, height]
@@ -92,6 +92,7 @@ module Termvas
       @clear = false
       @previous = bytes.dup
       @previous_size = [width, height]
+      @source_size = source_size
       @last_frame_at = now
     end
 
@@ -136,18 +137,27 @@ module Termvas
       @parser.escape_pending? && now - @last_input_at >= ESCAPE_DELAY ? @parser.flush : []
     end
 
+    def display_size(width, height)
+      columns, rows = @terminal.size
+      return Scaler.contain(width, height, columns, rows) if @protocol == :blocks
+
+      cell_width, cell_height = @terminal.cell_size
+      # The cursor moves below an image, so an image on the last row would scroll the terminal.
+      available_height = [rows - 1, 1].max * cell_height
+      scale = [1.0, columns * cell_width.to_f / width, available_height.to_f / height].min
+      [[(width * scale).floor, 1].max, [(height * scale).floor, 1].max]
+    end
+
     def map_mouse_events(events)
       return events unless @previous_size
 
-      columns, rows = @terminal.size
-      display_width = [@previous_size[0], columns].min
-      display_height = [@previous_size[1], rows * 2].min
+      cell_width, cell_height = @protocol == :blocks ? [1, 2] : @terminal.cell_size
       events.filter_map do |event|
         next event unless event.key?(:x) && event.key?(:y)
 
-        x = event[:x] * display_width.to_f / columns
-        y = event[:y] * display_height.to_f / rows
-        next if x >= display_width || y >= display_height
+        x = event[:x] * cell_width.to_f * @source_size[0] / @previous_size[0]
+        y = event[:y] * cell_height.to_f * @source_size[1] / @previous_size[1]
+        next if (x >= @source_size[0] || y >= @source_size[1]) && event[:type] != :mouse_release
 
         event.merge(x: x, y: y)
       end

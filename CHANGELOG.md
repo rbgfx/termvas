@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Fit Kitty, iTerm2, and Sixel frames to the terminal area in pixels instead of drawing one pixel per cell.
+- Read the cell size from the terminal when it reports one.
+- Map mouse positions to framebuffer pixels when the frame is scaled, and deliver button releases outside the image.
 - Deliver terminal input to `RBGL::GUI::Window#on` handlers, which ignored the plain hashes that the backend returned.
 - Include the framebuffer size in resize events so that a terminal resize no longer raises in `Window#poll_events_raw`.
 - Parse UTF-8 text input, Ctrl and Alt combinations, and F5-F12.
