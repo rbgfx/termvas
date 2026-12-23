@@ -63,7 +63,10 @@ Inspect the current terminal and display an image:
 termvas doctor
 termvas view image.png
 termvas play frames/*.png --fps 10
+termvas play frames/*.png --loop
 ~~~
+
+Press Ctrl-C to stop playback.
 
 Use the backend from Ruby:
 

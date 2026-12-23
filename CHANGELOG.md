@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Add `termvas play --loop`, and stop playback on Ctrl-C.
+- Pace `termvas play` by the frame interval regardless of decoding time, honor rates above 30 fps, and print one-line errors.
+- Fall back to the default terminal size when standard input is a socket.
 - Fit Kitty, iTerm2, and Sixel frames to the terminal area in pixels instead of drawing one pixel per cell.
 - Read the cell size from the terminal when it reports one.
 - Map mouse positions to framebuffer pixels when the frame is scaled, and deliver button releases outside the image.

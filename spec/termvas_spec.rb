@@ -1,7 +1,11 @@
 # frozen_string_literal: true
 
 require "pty"
+require "socket"
 require "stringio"
+require "tessel"
+require "timeout"
+require "tmpdir"
 
 RSpec.describe Termvas do
   it "loads its encoders without rbgl" do
@@ -186,6 +190,36 @@ RSpec.describe Termvas do
     input = Struct.new(:winsize).new([24, 80])
 
     expect(Termvas::Terminal.new(input: input, alt_screen: false).size).to eq([80, 24])
+  end
+
+  it "falls back to a default size when input is not a terminal" do
+    socket, peer = UNIXSocket.pair
+
+    expect(Termvas::Terminal.new(input: socket, env: {}).size).to eq([80, 24])
+  ensure
+    socket&.close
+    peer&.close
+  end
+
+  it "stops looped playback on Ctrl-C" do
+    root = File.expand_path("..", __dir__)
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "frame.png")
+      File.binwrite(path, Tessel::PNG.encode(Tessel::Image.new(2, 2)))
+      command = [Gem.ruby, "-I#{root}/lib", "#{root}/exe/termvas", "play", path, "--loop", "--protocol", "blocks"]
+      PTY.spawn(*command) do |output, input, pid|
+        Timeout.timeout(20) do
+          screen = +""
+          screen << output.readpartial(4096) until screen.include?("▀".b)
+          input.write("\x03")
+          _, status = Process.wait2(pid)
+          expect(status.exitstatus).to eq(0)
+        end
+      rescue Timeout::Error
+        Process.kill(:KILL, pid)
+        raise
+      end
+    end
   end
 
   it "estimates cell pixels and accepts environment overrides" do

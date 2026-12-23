@@ -354,7 +354,7 @@ module Termvas
       return [columns, rows] if rows.to_i.positive? && columns.to_i.positive?
 
       fallback_size
-    rescue Errno::ENODEV, Errno::ENOTTY, IOError, NoMethodError
+    rescue SystemCallError, IOError, NoMethodError
       fallback_size
     end
 
