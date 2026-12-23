@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+- Encode Sixel frames many times faster and stop writing passes for colors a band does not use.
+- Encode half-block and Kitty frames faster, and skip runs of unchanged half-block cells with one cursor movement.
+- Paint the missing half of the last row black when a half-block frame has an odd height.
+
 ## [0.3.1] - 2026-09-26
 
 - Skip unsupported terminal control sequences instead of reporting them as key events.

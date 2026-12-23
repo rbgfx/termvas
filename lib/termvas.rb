@@ -25,13 +25,12 @@ module Termvas
       expected_size = width * height * 4
       raise ArgumentError, "pixel buffer size mismatch" unless bytes.bytesize == expected_size
       return [bytes, width, height] if width == target_width && height == target_height
-      output = "".b
+      stride = width * 4
+      columns = Array.new(target_width) { |x| x * width / target_width }
+      output = String.new(capacity: target_width * target_height * 4, encoding: Encoding::BINARY)
       target_height.times do |y|
-        source_y = y * height / target_height
-        target_width.times do |x|
-          source_x = x * width / target_width
-          output << bytes.byteslice((source_y * width + source_x) * 4, 4)
-        end
+        row = bytes.byteslice(y * height / target_height * stride, stride).unpack("N*")
+        output << row.values_at(*columns).pack("N*")
       end
       [output, target_width, target_height]
     end
@@ -39,39 +38,58 @@ module Termvas
 
   module Encoders
     module Blocks
+      CHANNELS = Array.new(256) { |value| value.to_s.freeze }.freeze
+      private_constant :CHANNELS
+
       module_function
 
       def encode(bytes, width, height, previous: nil)
+        pixels = bytes.unpack("N*")
+        old = previous&.unpack("N*")
         cells = "\e[H".dup
         (0...height).step(2) do |y|
-          current = nil
+          foreground = background = nil
+          unchanged = 0
+          top_offset = y * width
+          bottom_offset = top_offset + width
           width.times do |x|
-            top = bytes.byteslice((y * width + x) * 4, 4) || "\0\0\0\0".b
-            bottom = bytes.byteslice(((y + 1) * width + x) * 4, 4) || "\0\0\0\0".b
-            old_top = previous&.byteslice((y * width + x) * 4, 4)
-            old_bottom = previous&.byteslice(((y + 1) * width + x) * 4, 4)
-            if previous && old_top == top && old_bottom == bottom
-              cells << "\e[C"
+            top = pixels[top_offset + x] || 0
+            bottom = pixels[bottom_offset + x] || 0
+            if old && (old[top_offset + x] || 0) == top && (old[bottom_offset + x] || 0) == bottom
+              unchanged += 1
               next
             end
-            if current != [top, bottom]
-              cells << "\e[38;2;#{top.getbyte(0)};#{top.getbyte(1)};#{top.getbyte(2)}m"
-              cells << "\e[48;2;#{bottom.getbyte(0)};#{bottom.getbyte(1)};#{bottom.getbyte(2)}m"
-              current = [top, bottom]
+            if unchanged.positive?
+              cells << "\e[#{unchanged}C"
+              unchanged = 0
             end
+            cells << "\e[38;2;#{color(top)}m" if foreground != top
+            cells << "\e[48;2;#{color(bottom)}m" if background != bottom
+            foreground = top
+            background = bottom
             cells << "▀"
           end
-          cells << "\e[0m\r\n"
+          cells << "\e[0m" if foreground
+          cells << "\r\n"
         end
         cells
       end
+
+      def color(pixel)
+        "#{CHANNELS[pixel >> 24]};#{CHANNELS[(pixel >> 16) & 255]};#{CHANNELS[(pixel >> 8) & 255]}"
+      end
+      private_class_method :color
     end
 
     module Kitty
+      # Level 3 deflates a frame about four times faster than the default level for a third more bytes.
+      COMPRESSION_LEVEL = 3
+      private_constant :COMPRESSION_LEVEL
+
       module_function
 
       def encode(bytes, width, height, id: 1, compress: true)
-        payload = compress ? Zlib::Deflate.deflate(bytes) : bytes
+        payload = compress ? Zlib::Deflate.deflate(bytes, COMPRESSION_LEVEL) : bytes
         encoded = [payload].pack("m0")
         chunks = encoded.scan(/.{1,4096}/m)
         chunks.each_with_index.map do |chunk, index|
@@ -104,61 +122,49 @@ module Termvas
         end
         fixed_palette = palette.nil?
         palette ||= default_palette
-        indices = if quantized
-          quantized.bytes
-        else
-          bytes.bytes.each_slice(4).map do |r, g, b, _a|
-          if fixed_palette
-            red = (r * 5.0 / 255).round
-            green = (g * 5.0 / 255).round
-            blue = (b * 5.0 / 255).round
-            cube = red * 36 + green * 6 + blue
-            gray = ((r + g + b) / 3.0 * 39 / 255).round
-            cube_color = palette[cube]
-            gray_color = palette[216 + gray]
-            cube_distance = [r, g, b].zip(cube_color).sum { |a, c| (a - c)**2 }
-            gray_distance = [r, g, b].zip(gray_color).sum { |a, c| (a - c)**2 }
-            cube_distance <= gray_distance ? cube : 216 + gray
-          else
-            palette.each_index.min_by { |index| [r, g, b].zip(palette[index]).sum { |a, c| (a - c)**2 } }
+        indices = quantized || begin
+          nearest = Hash.new do |cache, pixel|
+            rgb = [pixel >> 24, (pixel >> 16) & 255, (pixel >> 8) & 255]
+            cache[pixel] = fixed_palette ? fixed_index(rgb, palette) : palette.each_index.min_by { |index| distance(rgb, palette[index]) }
           end
-          end
-        end.pack("C*")
+          bytes.unpack("N*").map { |pixel| nearest[pixel] }.pack("C*")
+        end
         output = +"\ePq"
         palette.each_with_index { |(r, g, b), index| output << "##{index};2;#{r * 100 / 255};#{g * 100 / 255};#{b * 100 / 255}" }
         (0...height).step(6) do |band|
-          palette.each_index do |index|
-            output << "##{index}"
-            x = 0
-            while x < width
-              run = 0
-              while x + run < width && sixel_column(indices, width, x + run, band, index) == sixel_column(indices, width, x, band, index)
-                run += 1
-              end
-              column = sixel_column(indices, width, x, band, index)
-              if run > 3
-                output << "!#{run}#{(63 + column).chr}"
-              else
-                output << (63 + column).chr * run
-              end
-              x += run
-            end
-            output << "$"
+          sixel_rows(indices, width, band).each do |index, row|
+            output << "##{index}" << row.gsub(/(.)\1{3,}/) { "!#{$&.length}#{$1}" } << "$"
           end
           output << "-" if band + 6 < height
         end
         output << "\e\\"
       end
 
-      def sixel_column(indices, width, x, y, index)
-        value = 0
+      def sixel_rows(indices, width, band)
+        rows = Hash.new { |colors, index| colors[index] = "?" * width }
         6.times do |offset|
-          next unless indices.getbyte((y + offset) * width + x) == index
-          value |= 1 << offset
+          bit = 1 << offset
+          (indices.byteslice((band + offset) * width, width) || "").each_byte.with_index do |index, x|
+            row = rows[index]
+            row.setbyte(x, row.getbyte(x) + bit)
+          end
         end
-        value
+        rows
       end
-      private_class_method :sixel_column
+      private_class_method :sixel_rows
+
+      def fixed_index(rgb, palette)
+        red, green, blue = rgb.map { |channel| (channel * 5.0 / 255).round }
+        cube = red * 36 + green * 6 + blue
+        gray = 216 + (rgb.sum / 3.0 * 39 / 255).round
+        distance(rgb, palette[cube]) <= distance(rgb, palette[gray]) ? cube : gray
+      end
+      private_class_method :fixed_index
+
+      def distance(left, right)
+        left.zip(right).sum { |a, b| (a - b)**2 }
+      end
+      private_class_method :distance
 
       def default_palette
         6.times.flat_map { |r| 6.times.flat_map { |g| 6.times.map { |b| [r * 51, g * 51, b * 51] } } } + Array.new(40) { |index| value = index * 255 / 39; [value, value, value] }

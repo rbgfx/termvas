@@ -24,6 +24,29 @@ RSpec.describe Termvas do
     expect(output).to include("38;2;255;0;0")
   end
 
+  it "paints a black lower half below an odd last row" do
+    output = Termvas::Encoders::Blocks.encode([255, 0, 0, 255].pack("C4"), 1, 1)
+
+    expect(output).to eq("\e[H\e[38;2;255;0;0m\e[48;2;0;0;0m▀\e[0m\r\n")
+  end
+
+  it "moves over unchanged half-block cells" do
+    black = [0, 0, 0, 255].pack("C4")
+    first = black * 8
+    second = black * 2 + [255, 0, 0, 255].pack("C4") + black * 5
+
+    expect(Termvas::Encoders::Blocks.encode(second, 4, 2, previous: first))
+      .to eq("\e[H\e[2C\e[38;2;255;0;0m\e[48;2;0;0;0m▀\e[0m\r\n")
+    expect(Termvas::Encoders::Blocks.encode(first, 4, 2, previous: first)).to eq("\e[H\r\n")
+  end
+
+  it "writes one Sixel pass for each color used in a band" do
+    palette = [[0, 0, 0], [255, 0, 0], [0, 255, 0]]
+    pixels = [0, 0, 0, 0, 0, 1].flat_map { |index| [*palette[index], 255] }.pack("C*")
+
+    expect(Termvas::Encoders::Sixel.encode(pixels, 6, 1, palette: palette)).to end_with("#0!5@?$#1!5?@$\e\\")
+  end
+
   it "scales images to the available cell area" do
     bytes = Array.new(8 * 8 * 4, 255).pack("C*")
 
