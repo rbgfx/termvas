@@ -22,6 +22,7 @@ Termvas presents RGBA frames in terminals through half blocks, Kitty, iTerm2, or
 - Kitty, iTerm2, and Sixel image protocols.
 - Commands that view images and play GIF, APNG, and frame sequences.
 - Split-safe CSI, keyboard, wheel, and SGR mouse input parsing.
+- Key releases, reported by the terminal or detected when a key stops repeating.
 - Fast nearest-neighbor or smooth area-average fitting for frames larger than the terminal.
 - Terminal state restored on exit, on signals, and while the program is suspended.
 
@@ -78,6 +79,7 @@ Use the backend from Ruby:
 ~~~ruby
 require "termvas/rbgl"
 
+rgba_bytes = Array.new(180) { |y| Array.new(320) { |x| [x * 255 / 319, y * 255 / 179, 128, 255] } }.flatten.pack("C*")
 backend = Termvas::Backend.new(320, 180, inline: true)
 backend.set_pixels(rgba_bytes, 320, 180)
 backend.close
@@ -110,6 +112,45 @@ available from <code>require "termvas/rbgl"</code>.
 to the operating system and falls back to 8 × 16. Set
 <code>TERMVAS_CELL_WIDTH</code> and <code>TERMVAS_CELL_HEIGHT</code> to override
 it.
+
+### Keyboard and mouse
+
+This program draws its own pixels and moves a bar while an arrow key is down:
+
+~~~ruby
+require "termvas/rbgl"
+
+window = RBGL::GUI::Window.new(width: 160, height: 90, backend: Termvas::Backend.new(160, 90))
+background, bar = [15, 23, 42, 255].pack("C4"), [245, 158, 11, 255].pack("C4")
+x = 70
+loop do
+  events = window.poll_events_raw
+  break if window.should_close? || events.any? { |event| event[:type] == :key_press && event[:key] == :q }
+
+  x -= 2 if window.key_down?(:left)
+  x += 2 if window.key_down?(:right)
+  x = x.clamp(0, 140)
+  window.set_pixels((background * x + bar * 20 + background * (140 - x)) * 90)
+  sleep 1 / 60.0
+end
+window.close
+~~~
+
+<code>key_down?</code>, <code>mouse_down?</code>, and
+<code>mouse_position</code> need an RBGL newer than 1.0.2. Ctrl-C closes the
+window. The space bar is <code>:" "</code>, and letters keep their case, such as
+<code>:a</code> and <code>:A</code>.
+
+Terminals with the
+[Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/),
+such as Kitty, Ghostty, foot, and iTerm2, report when a key is released. Termvas
+turns the protocol on while the backend is open. In WezTerm, first set
+<code>enable_kitty_keyboard = true</code> in its configuration.
+
+Other terminals only repeat the last key that is down. There, Termvas releases a
+key 0.15 seconds after its last repeat. Movement therefore pauses between the
+first press and the first repeat, and holding two keys at once does not work. For
+a game that has to work everywhere, also accept the mouse.
 
 ## Terminal notes
 

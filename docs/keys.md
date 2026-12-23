@@ -23,5 +23,20 @@ SGR wheel events become `scroll` events with `dx` and `dy`; the parser reports
 one logical wheel step per terminal event. Mouse buttons are 0 (left), 1
 (middle), 2 (right), and 8 or higher for extra buttons. Press and release events
 also have a `button_name` of `:left`, `:middle`, or `:right`, which is `nil` for
-extra buttons. RBGL's `Window#mouse_down?` uses these names. Terminals do not report
-key release events, so Termvas emits presses only.
+extra buttons. RBGL's `Window#mouse_down?` uses these names.
+
+`key_release` events have the `key` of the press that they end, and no `char`.
+`InputParser` emits them only for terminals that report releases through the
+Kitty keyboard protocol, which `Termvas::Terminal.new(key_releases: true)` asks
+for. The RBGL backend does so, and in other terminals it emits `key_release` when
+a key has not repeated for 0.15 seconds. A key that repeats emits `key_press`
+again in every terminal.
+
+The protocol describes keys in another way, but `InputParser` emits the same
+`key` and `char` for them. It ignores keys that other terminals do not send, such
+as Shift alone. Ctrl-H, Ctrl-I, Ctrl-J, and Ctrl-M become `:h`, `:i`, `:j`, and
+`:m` with `:control`, because the protocol distinguishes them from Backspace, Tab,
+and Enter.
+
+`focus` and `blur` events report that the terminal window gained or lost the
+keyboard. After `blur`, all keys count as released.

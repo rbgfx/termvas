@@ -326,10 +326,22 @@ module Termvas
                        11 => :f1, 12 => :f2, 13 => :f3, 14 => :f4, 15 => :f5, 17 => :f6, 18 => :f7, 19 => :f8, 20 => :f9,
                        21 => :f10, 23 => :f11, 24 => :f12 }.freeze
     BUTTON_NAMES = { 0 => :left, 1 => :middle, 2 => :right }.freeze
-    private_constant :BUTTON_NAMES
+    FOCUS_EVENTS = { "I" => :focus, "O" => :blur }.freeze
+    # The Kitty keyboard protocol numbers the keypad from 57399, inside the private codes of keys without a character.
+    KEYPAD_KEYS = [*"0123456789./*-+\r=,".chars, :left, :right, :up, :down, :page_up, :page_down, :home, :end, :insert, :delete]
+      .each_with_index.to_h { |key, index| [57_399 + index, key] }.freeze
+    PRIVATE_CODES = (0xE000..0xF8FF)
+    private_constant :BUTTON_NAMES, :FOCUS_EVENTS, :KEYPAD_KEYS, :PRIVATE_CODES
 
     def initialize
       @buffer = "".b
+      @held = {}
+      @reports_releases = false
+    end
+
+    # Whether the key is down and the terminal will report its release.
+    def held?(key)
+      @held.value?(key)
     end
 
     def feed(bytes)
@@ -344,7 +356,8 @@ module Termvas
             @buffer = @buffer.byteslice(prefix.bytesize..).to_s.b
             next
           end
-          unless sequence[0].match?(/\A\e\[<\d+;\d+;\d+[Mm]\z|\A\e\[[0-9;]*[A-Za-z~]\z/)
+          unless sequence[0].match?(/\A\e\[<\d+;\d+;\d+[Mm]\z|\A\e\[[0-9;:]*[A-Za-z~]\z/)
+            @reports_releases = $1.to_i.anybits?(2) if sequence[0] =~ /\A\e\[\?(\d+)u\z/
             @buffer = @buffer.byteslice(sequence[0].bytesize..).to_s.b
             next
           end
@@ -368,21 +381,10 @@ module Termvas
           end
           events << event
         elsif @buffer.start_with?("\e[")
-          match = @buffer.match(/\A\e\[([0-9;]*)([A-Za-z~])/)
+          match = @buffer.match(/\A\e\[([0-9;:]*)([A-Za-z~])/)
           break unless match
           @buffer = @buffer.byteslice(match[0].bytesize..).to_s.b
-          parameters = match[1].split(";").reject(&:empty?).map(&:to_i)
-          key = if match[2] == "~"
-            CSI_TILDE_KEYS[parameters.first] || :unknown
-          elsif match[2] == "Z"
-            :tab
-          else
-            CSI_KEYS[match[2]] || match[2].to_sym
-          end
-          event = { type: :key_press, key: key }
-          modifiers = match[2] == "Z" ? [:shift] : csi_modifiers(parameters[1] || 1)
-          event[:modifiers] = modifiers unless modifiers.empty?
-          events << event
+          events.concat(control_sequence_events(match[1], match[2]))
         elsif @buffer.start_with?("\eO") && (@buffer.bytesize < 3 || @buffer.getbyte(2).between?(64, 126))
           break if @buffer.bytesize < 3
           final = @buffer.getbyte(2).chr
@@ -417,6 +419,81 @@ module Termvas
     end
 
     private
+
+    # The parameters are "code:shifted code;modifiers:action;text". Only the Kitty keyboard protocol sends the parts after a colon and the text.
+    def control_sequence_events(parameters, final)
+      if parameters.empty? && FOCUS_EVENTS.key?(final)
+        @held.clear if final == "O"
+        return [{ type: FOCUS_EVENTS[final] }]
+      end
+
+      codes, (modifiers, action), text = parameters.split(";", -1).map { |part| part.split(":").map(&:to_i) }
+      codes ||= []
+      modifiers = [modifiers.to_i, 1].max
+      released = action == 3
+      # Without the protocol, a terminal sends nothing for a character with Super, Hyper, or Meta.
+      return [] if final == "u" && !released && (modifiers - 1).anybits?(56)
+
+      events = final == "u" ? code_events(codes, modifiers, text.to_a) : [function_key_event(codes, modifiers, final)]
+      return events if events.empty? || codes.first == 0
+
+      @reports_releases ||= !action.nil? || (final == "u" && !text.nil?)
+      # Shift can change the character of a key while it is down, but not its position.
+      position = "#{codes.first if final.match?(/[u~]/)}#{final}"
+      return [release_event(@held.delete(position) || events.first[:key], events.first[:modifiers])] if released
+      return events unless @reports_releases
+
+      previous = @held[position]
+      @held[position] = events.last[:key]
+      previous && previous != @held[position] ? [release_event(previous), *events] : events
+    end
+
+    def release_event(key, modifiers = nil)
+      { type: :key_release, key: key, modifiers: modifiers }.compact
+    end
+
+    def function_key_event(codes, modifiers, final)
+      key = case final
+      when "~" then CSI_TILDE_KEYS[codes.first] || :unknown
+      when "Z" then :tab
+      else CSI_KEYS[final] || final.to_sym
+      end
+      with_modifiers({ type: :key_press, key: key }, final == "Z" ? [:shift] : csi_modifiers(modifiers))
+    end
+
+    # Gives a key the event that its bytes have in a terminal without the protocol, with any modifiers that those bytes lose.
+    def code_events(codes, modifiers, text)
+      names = csi_modifiers(modifiers)
+      text = text.select { |code| character_code?(code) }
+      if text.any?
+        # Option on macOS and AltGr can make a character that is not on the key itself.
+        names = codes.include?(text.first) ? names - [:shift] : []
+        return text.map { |code| with_modifiers(character_event([code].pack("U").b), names) }
+      end
+
+      code = codes.first.to_i
+      key = code == 27 ? :escape : KEYPAD_KEYS[code]
+      event = if key.is_a?(Symbol)
+        { type: :key_press, key: key }
+      elsif names.include?(:control) && code.between?(97, 122)
+        { type: :key_press, char: (code & 31).chr, key: code == 99 ? :close : code.chr.to_sym }
+      elsif key || [9, 13, 127].include?(code)
+        character_event(key || code.chr)
+      elsif character_code?(code)
+        shifted = codes[1] if names == [:shift] || names == %i[shift alt]
+        names -= [:shift] if shifted
+        character_event([shifted || code].pack("U").b)
+      end
+      event ? [with_modifiers(event, names)] : []
+    end
+
+    def character_code?(code)
+      code.between?(32, 0x10FFFF) && code != 127 && !code.between?(0xD800, 0xDFFF) && !PRIVATE_CODES.cover?(code)
+    end
+
+    def with_modifiers(event, names)
+      names.empty? ? event : event.merge(modifiers: names)
+    end
 
     # Bytes of the next character, 1 for a byte that cannot start one, or 0 when more input is needed.
     def character_length(bytes)
@@ -492,11 +569,18 @@ module Termvas
 
     attr_reader :input, :output
 
-    def initialize(input: $stdin, output: $stdout, alt_screen: true, tmux: false, env: ENV)
+    # Events of these flags name every key and report its release: 1 disambiguates, 2 adds releases, 4 adds shifted codes, 8 covers text keys, 16 adds text.
+    KEY_REPORTS = 31
+    private_constant :KEY_REPORTS
+
+    # `key_releases` asks the terminal for the Kitty keyboard protocol and focus events, which InputParser reads. Other terminals ignore the request.
+    def initialize(input: $stdin, output: $stdout, alt_screen: true, tmux: false, env: ENV, key_releases: false)
       @input = input
       @output = output
       @alt_screen = alt_screen
       @env = env
+      @key_releases = key_releases
+      @queried = false
       @closed = false
       @opened = false
       @raw = false
@@ -540,6 +624,14 @@ module Termvas
 
     alias close restore
 
+    # Asks whether the terminal reports key releases. InputParser reads the answer, so call this only when more input will be read.
+    def query_key_releases
+      return if @queried || !@key_releases || !@mouse_tracking
+      @queried = true
+      @output.write("\e[?u")
+      @output.flush
+    end
+
     # Returns true after the program was suspended and continued, when the screen has to be drawn again.
     def suspend_if_requested
       return false unless @suspend_requested
@@ -572,12 +664,15 @@ module Termvas
         @mouse_tracking = true
       end
       @output.write("\e[?1049h") if @alt_screen
+      # Each screen has its own keyboard mode, so this follows the switch to the alternate screen.
+      @output.write("\e[>#{KEY_REPORTS}u\e[?1004h") if @key_releases && @mouse_tracking
       @output.write("\e[?25l")
       @output.flush
     end
 
     # A signal can end the program in the middle of a frame, which leaves the colors of a cell active.
     def leave
+      @output.write("\e[?1004l\e[<u") if @key_releases && @mouse_tracking
       @output.write("\e[0m\e[?25h")
       @output.write("\e[?1000l\e[?1003l\e[?1006l") if @mouse_tracking
       @output.write("\e[?1049l") if @alt_screen

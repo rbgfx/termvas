@@ -29,8 +29,10 @@ module Termvas
 
   class Backend < RBGL::GUI::Backend
     ESCAPE_DELAY = 0.05
+    # Longer than the time between two repeats of a held key, which is 0.09 seconds by default on macOS and shorter on Linux and Windows.
+    RELEASE_DELAY = 0.15
     HOME = "\e[H"
-    private_constant :ESCAPE_DELAY, :HOME
+    private_constant :ESCAPE_DELAY, :RELEASE_DELAY, :HOME
 
     attr_reader :width, :height, :protocol
 
@@ -47,7 +49,7 @@ module Termvas
       raise ArgumentError, "max_fps must be positive and finite" if @max_fps && (!@max_fps.positive? || !@max_fps.finite?)
       raise ArgumentError, "background must be [red, green, blue] from 0 to 255" unless background.is_a?(Array) && background.length == 3 && background.all? { |channel| channel.is_a?(Integer) && channel.between?(0, 255) }
       @background = background.dup.freeze
-      @terminal = Terminal.new(input: input, output: output, alt_screen: alt_screen, tmux: tmux)
+      @terminal = Terminal.new(input: input, output: output, alt_screen: alt_screen, tmux: tmux, key_releases: true)
       @alt_screen = alt_screen
       @inline = inline
       @smooth = smooth
@@ -61,6 +63,8 @@ module Termvas
       @parser = InputParser.new
       @last_frame_at = nil
       @last_input_at = nil
+      @pressed_at = {}
+      @suspended = false
       open
     end
 
@@ -77,10 +81,7 @@ module Termvas
     def set_pixels(bytes, width = @width, height = @height)
       bytes = validate_rgba_buffer(bytes, width, height)
       width, height = Integer(width), Integer(height)
-      if @terminal.suspend_if_requested
-        @previous = nil
-        @clear = true
-      end
+      suspend_if_requested
       source_size = [width, height]
       if @fit == :contain
         target_width, target_height = display_size(width, height)
@@ -113,6 +114,8 @@ module Termvas
 
     def poll_events
       return [] unless @input.respond_to?(:read_nonblock)
+      suspend_if_requested
+      @terminal.query_key_releases
       resize = if @terminal.resized?
         @previous = nil
         @clear = true
@@ -120,7 +123,7 @@ module Termvas
         { type: :resize, width: @width, height: @height, columns: columns, rows: rows }
       end
       bytes = @input.read_nonblock(4096, exception: false)
-      events = parse_input(bytes)
+      events = release_keys(parse_input(bytes))
       events = map_mouse_events(events)
       events.unshift(resize) if resize
       close if events.any? { |event| event[:key] == :close }
@@ -143,6 +146,13 @@ module Termvas
 
     private
 
+    def suspend_if_requested
+      return unless @terminal.suspend_if_requested
+      @previous = nil
+      @clear = true
+      @suspended = true
+    end
+
     # Reserving the rows first keeps the saved position valid when the image reaches the bottom of the screen.
     def place_inline(encoded, height)
       cell_height = @protocol == :blocks ? 2 : @terminal.cell_size.last
@@ -153,12 +163,32 @@ module Termvas
 
     def parse_input(bytes)
       now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      if @suspended
+        # The shell received the releases of the keys that were down.
+        @suspended = false
+        return @parser.feed("\e[O\e[I#{bytes if bytes.is_a?(String)}")
+      end
       if bytes.is_a?(String)
         @last_input_at = now
         return @parser.feed(bytes)
       end
 
       @parser.escape_pending? && now - @last_input_at >= ESCAPE_DELAY ? @parser.flush : []
+    end
+
+    # Most terminals repeat a held key but do not report its release, so a key that stops repeating counts as released.
+    def release_keys(events)
+      now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      events.each do |event|
+        case event[:type]
+        when :key_press then @pressed_at[event[:key]] = now
+        when :key_release then @pressed_at.delete(event[:key])
+        when :blur then @pressed_at.clear
+        end
+      end
+      released = @pressed_at.select { |key, time| now - time >= RELEASE_DELAY && !@parser.held?(key) }.keys
+      released.each { |key| @pressed_at.delete(key) }
+      events + released.map { |key| { type: :key_release, key: key } }
     end
 
     def display_size(width, height)

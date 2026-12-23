@@ -80,7 +80,7 @@ elsif %w[view play].include?(command)
         show.call(image)
         deadline = [deadline + (fps ? 1 / fps : delay || 0.1), clock.call].max
         loop do
-          suspend = backend.poll_events.any? { |event| event[:key] == :z && event.fetch(:modifiers, []).include?(:control) }
+          suspend = backend.poll_events.any? { |event| event[:type] == :key_press && event[:key] == :z && event.fetch(:modifiers, []).include?(:control) }
           Process.kill(:TSTP, Process.pid) if suspend
           remaining = deadline - clock.call
           break if backend.should_close? || !remaining.positive?

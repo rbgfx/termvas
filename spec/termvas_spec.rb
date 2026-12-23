@@ -221,6 +221,103 @@ RSpec.describe Termvas do
     expect(names).to eq([:left, :left, :middle, :middle, :right, :right, nil, nil])
   end
 
+  it "gives keys from the Kitty keyboard protocol the events that they have in other terminals" do
+    pairs = {
+      "\e[97;;97u" => "a", "\e[97:65;2;65u" => "A", "\e[97;65;65u" => "A", "\e[32;;32u" => " ", "\e[97;5u" => "\x01",
+      "\e[120;3u" => "\ex", "\e[120:88;4u" => "\eX", "\e[229;3;229u" => "\e\u00E5", "\e[97;3;229u" => "\u00E5", "\e[0;;26085:26412u" => "日本",
+      "\e[13u" => "\r", "\e[9u" => "\t", "\e[127u" => "\x7F", "\e[57404;129;53u" => "5", "\e[57414u" => "\r", "\e[57417u" => "\e[D"
+    }
+    pairs.each do |protocol, bytes|
+      expect(Termvas::InputParser.new.feed(protocol)).to eq(Termvas::InputParser.new.feed(bytes)), protocol.inspect
+    end
+    expect(Termvas::InputParser.new.feed("\e[27u")).to eq([{ type: :key_press, key: :escape }])
+    expect(Termvas::InputParser.new.feed("\e[99;5u").first[:key]).to eq(:close)
+    expect(Termvas::InputParser.new.feed("\e[104;5u").first).to include(key: :h, modifiers: [:control])
+  end
+
+  it "ignores keys that send nothing without the Kitty keyboard protocol, and damaged codes" do
+    ["\e[57441;2u", "\e[57441;1:3u", "\e[97;9u", "\e[55296u", "\e[99999999u", "\e[u", "\e[0u"].each do |sequence|
+      expect(Termvas::InputParser.new.feed("#{sequence}b").map { |event| event[:key] }).to eq([:b]), sequence.inspect
+    end
+  end
+
+  it "releases the key that was pressed when Shift changes in between" do
+    parser = Termvas::InputParser.new
+    expect(parser.feed("\e[97:65;2;65u").first).to include(type: :key_press, key: :A)
+    expect(parser.held?(:A)).to be(true)
+    expect(parser.feed("\e[97;1:3u")).to eq([{ type: :key_release, key: :A }])
+    expect(parser.held?(:A)).to be(false)
+
+    parser.feed("\e[97;;97u")
+    expect(parser.feed("\e[97:65;2:2;65u").map { |event| event.values_at(:type, :key) }).to eq([%i[key_release a], %i[key_press A]])
+  end
+
+  it "holds a key until the terminal reports its release" do
+    backend, input = backend_with_input
+    input << "\e[1;1:2D" << "\e[97;;97u"
+    expect(backend.poll_events.map(&:type)).to eq(%i[key_press key_press])
+    now(1)
+    expect(backend.poll_events).to eq([])
+
+    input << "\e[1;1:3D"
+    expect(backend.poll_events).to eq([{ type: :key_release, key: :left }])
+
+    input << "\e[O"
+    expect(backend.poll_events).to eq([{ type: :blur }])
+    now(2)
+    expect(backend.poll_events).to eq([])
+  end
+
+  it "holds the first key when the terminal answers that it reports releases" do
+    { "\e[?31u" => [], "\e[?1u" => [{ type: :key_release, key: :left }] }.each do |answer, events|
+      backend, input = backend_with_input
+      input << answer << "\e[D"
+      expect(backend.poll_events).to eq([{ type: :key_press, key: :left }])
+      now(1)
+      expect(backend.poll_events).to eq(events)
+    end
+  end
+
+  it "releases a key when its repeats stop in a terminal that does not report releases" do
+    backend, input = backend_with_input
+    [0, 0.1, 0.2, 0.3].each do |time|
+      now(time)
+      input << "\e[D"
+      expect(backend.poll_events).to eq([{ type: :key_press, key: :left }])
+    end
+    now(0.4)
+    expect(backend.poll_events).to eq([])
+    now(0.5)
+    expect(backend.poll_events).to eq([{ type: :key_release, key: :left }])
+    now(2)
+    expect(backend.poll_events).to eq([])
+  end
+
+  def backend_with_input
+    now(0)
+    input = Object.new
+    pending = []
+    input.define_singleton_method(:<<) { |bytes| pending << bytes and self }
+    input.define_singleton_method(:read_nonblock) { |*, **| pending.empty? ? :wait_readable : pending.shift(pending.length).join }
+    [Termvas::Backend.new(4, 4, protocol: :blocks, output: StringIO.new, input: input, alt_screen: false), input]
+  end
+
+  def now(time)
+    allow(Process).to receive(:clock_gettime).and_return(time)
+  end
+
+  it "asks for key releases on the alternate screen and stops before leaving it" do
+    PTY.open do |_master, slave|
+      output = StringIO.new
+      Termvas::Terminal.new(input: slave, output: output, key_releases: true).open.close
+      expect(output.string.scan(/\e\[(?:\?1049[hl]|\?1004[hl]|[<>]\d*u)/)).to eq(["\e[?1049h", "\e[>31u", "\e[?1004h", "\e[?1004l", "\e[<u", "\e[?1049l"])
+
+      output = StringIO.new
+      Termvas::Terminal.new(input: slave, output: output).open.close
+      expect(output.string).not_to match(/\e\[[<>]\d*u|1004/)
+    end
+  end
+
   it "parses UTF-8 text split across reads" do
     parser = Termvas::InputParser.new
     first, second = "あé😀".b.unpack("a2a*")
@@ -460,7 +557,7 @@ RSpec.describe Termvas do
       sleep 0.05 until output.wait_readable
       sleep 1
       Process.kill(:TERM, pid)
-      expect(drain(output)).to end_with("\e[0m\e[?25h\e[?1000l\e[?1003l\e[?1006l\e[?1049l".b)
+      expect(drain(output)).to end_with("\e[<u\e[0m\e[?25h\e[?1000l\e[?1003l\e[?1006l\e[?1049l".b)
       expect(Process.wait2(pid).last.exitstatus).to eq(143)
     end
   end
@@ -480,8 +577,10 @@ RSpec.describe Termvas do
           wait_for.call("\e[?1049l")
           input.puts("echo shell-$((40 + 2)); fg")
           ["shell-42", "\e[?1049h", "\e[2J", "▀"].each(&wait_for)
-          input.write("\x03")
+          input.write("\e[122;5:3u\x03")
           wait_for.call("\e[?1049l")
+          input.puts("echo status-$?")
+          wait_for.call("status-0")
           input.puts("exit")
           drain(output)
         end

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Report key releases, so that `Window#key_down?` becomes false again. The RBGL backend asks for the Kitty keyboard protocol, which Kitty, Ghostty, WezTerm, foot, iTerm2, and others implement. In other terminals, a key counts as released when it stops repeating. `Backend#poll_events` now also returns `:key_release` events with the same `key`. If your program reads `event[:key]` from `poll_events`, check that `event[:type]` is `:key_press`.
+- Report `:focus` and `:blur` events in terminals that send them.
 - Play GIF and APNG files with `termvas play`, at their own speed. This needs Flipbook.
 - Draw transparent pixels over black in half blocks and Sixel, which showed the hidden colors of those pixels. Pass `background:` to the RBGL backend or the encoders, or `--background` to `termvas view` and `play`, to choose another color.
 - Add `button_name` to mouse press and release events, so that `Window#mouse_down?(:left)` works in a terminal.
@@ -21,7 +23,7 @@
 - Fit Kitty, iTerm2, and Sixel frames to the terminal area in pixels instead of drawing one pixel per cell.
 - Read the cell size from the terminal when it reports one.
 - Map mouse positions to framebuffer pixels when the frame is scaled, and deliver button releases outside the image.
-- Deliver terminal input to `RBGL::GUI::Window#on` handlers, which ignored the plain hashes that the backend returned.
+- Deliver terminal input to `RBGL::GUI::Window#on` handlers, which ignored the plain hashes that the backend returned. `Backend#poll_events` returns `Termvas::Event` objects, which answer the methods of a Hash. Call `to_h` where a real Hash is required.
 - Include the framebuffer size in resize events so that a terminal resize no longer raises in `Window#poll_events_raw`.
 - Parse UTF-8 text input, Ctrl and Alt combinations, and F5-F12.
 - Draw every Kitty and Sixel frame at the top left instead of at the cursor position that the previous frame left.
