@@ -264,6 +264,36 @@ RSpec.describe Termvas do
     end
   end
 
+  it "leaves the terminal to the shell while playback is suspended" do
+    root = File.expand_path("..", __dir__)
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "frame.png")
+      File.binwrite(path, Tessel::PNG.encode(Tessel::Image.new(2, 2)))
+      PTY.spawn({ "ENV" => nil, "TERM" => "dumb" }, "/bin/sh", "-i") do |output, input, pid|
+        screen = "".b
+        wait_for = ->(text) { screen << output.readpartial(4096) until screen.slice!(/.*?#{Regexp.escape(text.b)}/mn) }
+        Timeout.timeout(20) do
+          input.puts([Gem.ruby, "-I#{root}/lib", "#{root}/exe/termvas", "play", path, "--loop", "--protocol", "blocks"].join(" "))
+          wait_for.call("▀")
+          input.write("\x1A")
+          wait_for.call("\e[?1049l")
+          input.puts("echo shell-$((40 + 2)); fg")
+          ["shell-42", "\e[?1049h", "\e[2J", "▀"].each(&wait_for)
+          input.write("\x03")
+          wait_for.call("\e[?1049l")
+          input.puts("exit")
+          drain(output)
+        end
+      ensure
+        begin
+          Process.kill(:KILL, pid)
+        rescue Errno::ESRCH
+          nil
+        end
+      end
+    end
+  end
+
   it "estimates cell pixels and accepts environment overrides" do
     terminal = Termvas::Terminal.new(env: { "TERMVAS_CELL_WIDTH" => "10", "TERMVAS_CELL_HEIGHT" => "20" })
     expect(terminal.cell_size).to eq([10, 20])

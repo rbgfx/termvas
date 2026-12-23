@@ -67,6 +67,10 @@ module Termvas
     def set_pixels(bytes, width = @width, height = @height)
       bytes = validate_rgba_buffer(bytes, width, height)
       width, height = Integer(width), Integer(height)
+      if @terminal.suspend_if_requested
+        @previous = nil
+        @clear = true
+      end
       source_size = [width, height]
       if @fit == :contain
         target_width, target_height = display_size(width, height)

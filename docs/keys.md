@@ -10,6 +10,10 @@ and `:control`. Ctrl with a letter emits that letter with `:control`, except for
 the letters that terminals send as Backspace, Tab, and Enter (H, I, J, and M).
 Alt with a character emits that character with `:alt`.
 
+Raw input also delivers Ctrl-Z as a key instead of suspending the program. To
+suspend, call `Process.kill(:TSTP, Process.pid)`. The backend gives the terminal
+back to the shell and draws the whole frame again after `fg`.
+
 A terminal sends the same byte for the Escape key and for the start of a
 sequence. The parser holds a trailing Escape until more input arrives. The RBGL
 backend releases it after 50 ms; code that uses the parser directly calls

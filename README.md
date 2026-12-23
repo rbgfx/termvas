@@ -23,7 +23,7 @@ Termvas presents RGBA frames in terminals through half blocks, Kitty, iTerm2, or
 - Image viewing and frame-sequence playback commands.
 - Split-safe CSI, keyboard, wheel, and SGR mouse input parsing.
 - Nearest-neighbor fitting for frames larger than the terminal.
-- Idempotent alternate-screen and cursor restoration.
+- Terminal state restored on exit, on signals, and while the program is suspended.
 
 ## Installation
 
@@ -66,7 +66,7 @@ termvas play frames/*.png --fps 10
 termvas play frames/*.png --loop
 ~~~
 
-Press Ctrl-C to stop playback.
+Press Ctrl-C to stop playback and Ctrl-Z to suspend it.
 
 Use the backend from Ruby:
 

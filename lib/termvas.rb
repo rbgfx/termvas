@@ -346,6 +346,7 @@ module Termvas
       @raw = false
       @tmux = tmux
       @resized = false
+      @suspend_requested = false
       @signal_handlers = {}
     end
 
@@ -388,7 +389,20 @@ module Termvas
 
     alias close restore
 
+    # Returns true after the program was suspended and continued, when the screen has to be drawn again.
+    def suspend_if_requested
+      return false unless @suspend_requested
+      @suspend_requested = false
+      leave
+      handler = Signal.trap("TSTP", @signal_handlers["TSTP"] || "DEFAULT")
+      Process.kill(:TSTP, Process.pid)
+      Signal.trap("TSTP", handler)
+      enter
+      @resized = true
+    end
+
     def resized?
+      suspend_if_requested
       resized = @resized
       @resized = false
       resized
@@ -449,6 +463,7 @@ module Termvas
         end
         @signal_handlers[signal] = previous
       end
+      @signal_handlers["TSTP"] = Signal.trap("TSTP") { @suspend_requested = true } if Signal.list.key?("TSTP")
     rescue ArgumentError, Errno::EINVAL
       restore_signal_handlers
     end

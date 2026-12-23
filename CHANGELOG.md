@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Give the terminal back to the shell when the program is suspended, redraw after `fg`, and suspend `termvas play` on Ctrl-Z.
 - Put back the terminal mode that was active before the backend opened. The terminal previously kept flags that broke UTF-8 input in the shell.
 - Restore the terminal when a signal interrupts a frame, which previously raised `ThreadError` and left the alternate screen open.
 - Add `termvas play --loop`, and stop playback on Ctrl-C.
