@@ -39,12 +39,14 @@ module Termvas
   module Encoders
     module Blocks
       CHANNELS = Array.new(256) { |value| value.to_s.freeze }.freeze
-      private_constant :CHANNELS
+      CUBE_LEVELS = [0, 95, 135, 175, 215, 255].freeze
+      private_constant :CHANNELS, :CUBE_LEVELS
 
       module_function
 
-      def encode(bytes, width, height, previous: nil)
+      def encode(bytes, width, height, previous: nil, truecolor: Detector.truecolor?)
         pixels = bytes.unpack("N*")
+        indexed = Hash.new { |cache, pixel| cache[pixel] = "5;#{palette_index(pixel)}" } unless truecolor
         old = previous&.unpack("N*")
         cells = "\e[H".dup
         (0...height).step(2) do |y|
@@ -63,8 +65,8 @@ module Termvas
               cells << "\e[#{unchanged}C"
               unchanged = 0
             end
-            cells << "\e[38;2;#{color(top)}m" if foreground != top
-            cells << "\e[48;2;#{color(bottom)}m" if background != bottom
+            cells << "\e[38;#{indexed ? indexed[top] : color(top)}m" if foreground != top
+            cells << "\e[48;#{indexed ? indexed[bottom] : color(bottom)}m" if background != bottom
             foreground = top
             background = bottom
             cells << "▀"
@@ -76,9 +78,20 @@ module Termvas
       end
 
       def color(pixel)
-        "#{CHANNELS[pixel >> 24]};#{CHANNELS[(pixel >> 16) & 255]};#{CHANNELS[(pixel >> 8) & 255]}"
+        "2;#{CHANNELS[pixel >> 24]};#{CHANNELS[(pixel >> 16) & 255]};#{CHANNELS[(pixel >> 8) & 255]}"
       end
       private_class_method :color
+
+      # The nearest color of the xterm palette, from its 6 x 6 x 6 cube at 16 or its gray ramp at 232.
+      def palette_index(pixel)
+        rgb = [pixel >> 24, (pixel >> 16) & 255, (pixel >> 8) & 255]
+        cube = rgb.map { |channel| channel < 48 ? 0 : channel < 115 ? 1 : (channel - 35) / 40 }
+        gray = ((rgb.sum / 3 - 3) / 10).clamp(0, 23)
+        cube_error = rgb.zip(cube).sum { |channel, level| (channel - CUBE_LEVELS[level])**2 }
+        gray_error = rgb.sum { |channel| (channel - 8 - gray * 10)**2 }
+        gray_error < cube_error ? 232 + gray : 16 + cube[0] * 36 + cube[1] * 6 + cube[2]
+      end
+      private_class_method :palette_index
     end
 
     module Kitty
@@ -323,11 +336,18 @@ module Termvas
     def self.protocol(env = ENV)
       forced = env["TERMVAS_PROTOCOL"]
       return forced.to_sym if forced
-      # The outer terminal's variables survive inside tmux, which drops image sequences by default.
-      return :blocks if env["TMUX"]
+      # The outer terminal's variables survive inside tmux and GNU screen, which do not pass images on by default.
+      return :blocks if env["TMUX"] || env["STY"]
       return :kitty if env["TERM"] == "xterm-kitty" || env["KITTY_WINDOW_ID"] || %w[WezTerm ghostty].include?(env["TERM_PROGRAM"])
       return :iterm2 if env["TERM_PROGRAM"] == "iTerm.app"
       :blocks
+    end
+
+    # GNU screen before version 5 and Terminal before macOS 26 misread 24-bit colors.
+    def self.truecolor?(env = ENV)
+      return false if env["STY"]
+
+      env["TERM_PROGRAM"] != "Apple_Terminal" || %w[truecolor 24bit].include?(env["COLORTERM"])
     end
   end
 

@@ -35,6 +35,23 @@ RSpec.describe Termvas do
     expect(output).to eq("\e[H\e[38;2;255;0;0m\e[48;2;0;0;0m▀\e[0m\r\n")
   end
 
+  it "draws half blocks with the nearest palette colors when the terminal has no 24-bit color" do
+    colors = [[255, 0, 0], [0, 0, 250], [96, 134, 1], [128, 128, 128], [0, 0, 0], [255, 255, 255]]
+    pixels = colors.flat_map { |color| [*color, 255] }.pack("C*")
+
+    output = Termvas::Encoders::Blocks.encode(pixels, 6, 1, truecolor: false)
+
+    expect(output.scan(/38;5;(\d+)m/).flatten).to eq(%w[196 21 64 244 16 231])
+    expect(output).not_to include("8;2;")
+  end
+
+  it "detects terminals that misread 24-bit colors" do
+    { {} => true, { "STY" => "1.r" } => false, { "STY" => "1.r", "COLORTERM" => "truecolor" } => false,
+      { "TERM_PROGRAM" => "Apple_Terminal" } => false, { "TERM_PROGRAM" => "Apple_Terminal", "COLORTERM" => "truecolor" } => true }.each do |env, expected|
+      expect(Termvas::Detector.truecolor?(env)).to eq(expected)
+    end
+  end
+
   it "moves over unchanged half-block cells" do
     black = [0, 0, 0, 255].pack("C4")
     first = black * 8
@@ -342,6 +359,7 @@ RSpec.describe Termvas do
 
     expect(Termvas::Detector.protocol(env)).to eq(:kitty)
     expect(Termvas::Detector.protocol(env.merge("TMUX" => "/tmp/tmux,1,0"))).to eq(:blocks)
+    expect(Termvas::Detector.protocol(env.merge("STY" => "1.ttys001"))).to eq(:blocks)
     expect(Termvas::Detector.protocol(env.merge("TMUX" => "/tmp/tmux,1,0", "TERMVAS_PROTOCOL" => "kitty"))).to eq(:kitty)
   end
 

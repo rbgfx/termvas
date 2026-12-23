@@ -118,6 +118,10 @@ sequences by default. To use Kitty or Sixel output there, set
 <code>allow-passthrough on</code> in tmux and select the protocol explicitly.
 Termvas then wraps its output in DCS passthrough.
 
+Automatic detection also selects half blocks inside GNU screen. There, and in
+Terminal before macOS 26, Termvas draws half blocks with the 256-color palette
+because those programs misread 24-bit colors.
+
 ## SSH
 
 Remote environment variables may not identify the local terminal. Select a
