@@ -182,6 +182,10 @@ module Termvas
           unchanged = 0
           top_offset = y * width
           bottom_offset = top_offset + width
+          if previous && bytes.byteslice(top_offset * 4, width * 8) == previous.byteslice(top_offset * 4, width * 8)
+            cells << "\r\n"
+            next
+          end
           width.times do |x|
             top = pixels[top_offset + x] || 0
             bottom = pixels[bottom_offset + x] || 0

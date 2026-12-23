@@ -4,6 +4,7 @@
 
 - Report key releases, so that `Window#key_down?` becomes false again. The RBGL backend asks for the Kitty keyboard protocol, which Kitty, Ghostty, WezTerm, foot, iTerm2, and others implement. In other terminals, a key counts as released when it stops repeating. `Backend#poll_events` now also returns `:key_release` events with the same `key`. If your program reads `event[:key]` from `poll_events`, check that `event[:type]` is `:key_press`.
 - Report `:focus` and `:blur` events in terminals that send them.
+- Compare whole rows first in half-block frames, which halves the encoding time of a typical game frame.
 - Play GIF and APNG files with `termvas play`, at their own speed. This needs Flipbook.
 - Draw transparent pixels over black in half blocks and Sixel, which showed the hidden colors of those pixels. Pass `background:` to the RBGL backend or the encoders, or `--background` to `termvas view` and `play`, to choose another color.
 - Add `button_name` to mouse press and release events, so that `Window#mouse_down?(:left)` works in a terminal.
