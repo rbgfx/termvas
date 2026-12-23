@@ -4,7 +4,7 @@
 require "optparse"
 require "termvas"
 
-USAGE = "usage: termvas doctor | view IMAGE [--protocol NAME] | play IMAGE... [--fps N] [--loop] [--protocol NAME]"
+USAGE = "usage: termvas doctor | view IMAGE [--protocol NAME] [--background COLOR] | play IMAGE... [--fps N] [--loop] [--protocol NAME] [--background COLOR]"
 
 command = ARGV.shift
 if command == "doctor"
@@ -21,6 +21,7 @@ elsif %w[view play].include?(command)
     abort "termvas: #{error.message}; run `gem install rbgl tessel`"
   end
   fps = 10.0
+  background = "#000000"
   protocol = :auto
   repeat = false
   backend = nil
@@ -28,6 +29,7 @@ elsif %w[view play].include?(command)
     OptionParser.new(USAGE) do |options|
       options.on("--fps N", Float) { |value| fps = value }
       options.on("--protocol NAME") { |value| protocol = value.to_sym }
+      options.on("--background COLOR") { |value| background = value }
       options.on("--loop") { repeat = true }
     end.parse!(ARGV)
     raise ArgumentError, "fps must be positive" unless fps.positive?
@@ -35,9 +37,10 @@ elsif %w[view play].include?(command)
     files = ARGV.flat_map { |path| File.directory?(path) ? Dir[File.join(path, "*.png")].sort : path }
     files = [files.first] if command == "view"
     raise ArgumentError, "at least one image is required" if files.empty?
+    background = Tessel::Color.pack(background).unpack("C3")
     show = lambda do |path|
       image = Tessel.read(path)
-      backend ||= Termvas::Backend.new(image.width, image.height, protocol: protocol, max_fps: nil, inline: command == "view", smooth: command == "view")
+      backend ||= Termvas::Backend.new(image.width, image.height, protocol: protocol, max_fps: nil, inline: command == "view", smooth: command == "view", background: background)
       backend.set_pixels(image.bytes, image.width, image.height)
     end
     if command == "view"

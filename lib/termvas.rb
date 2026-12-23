@@ -151,6 +151,20 @@ module Termvas
   end
 
   module Encoders
+    BLACK = [0, 0, 0].freeze
+    private_constant :BLACK
+
+    # Half blocks and Sixel have no alpha, so a transparent pixel needs the color behind it.
+    def self.composite(pixel, background)
+      alpha = pixel & 255
+      return pixel if alpha == 255
+
+      red, green, blue = background.each_with_index.map do |channel, index|
+        (((pixel >> (24 - index * 8)) & 255) * alpha + channel * (255 - alpha) + 127) / 255
+      end
+      red << 24 | green << 16 | blue << 8 | 255
+    end
+
     module Blocks
       CHANNELS = Array.new(256) { |value| value.to_s.freeze }.freeze
       CUBE_LEVELS = [0, 95, 135, 175, 215, 255].freeze
@@ -158,13 +172,13 @@ module Termvas
 
       module_function
 
-      def encode(bytes, width, height, previous: nil, truecolor: Detector.truecolor?)
+      def encode(bytes, width, height, previous: nil, truecolor: Detector.truecolor?, background: BLACK)
         pixels = bytes.unpack("N*")
-        indexed = Hash.new { |cache, pixel| cache[pixel] = "5;#{palette_index(pixel)}" } unless truecolor
+        indexed = Hash.new { |cache, pixel| cache[pixel] = "5;#{palette_index(Encoders.composite(pixel, background))}" } unless truecolor
         old = previous&.unpack("N*")
         cells = "\e[H".dup
         (0...height).step(2) do |y|
-          foreground = background = nil
+          last_top = last_bottom = nil
           unchanged = 0
           top_offset = y * width
           bottom_offset = top_offset + width
@@ -179,19 +193,20 @@ module Termvas
               cells << "\e[#{unchanged}C"
               unchanged = 0
             end
-            cells << "\e[38;#{indexed ? indexed[top] : color(top)}m" if foreground != top
-            cells << "\e[48;#{indexed ? indexed[bottom] : color(bottom)}m" if background != bottom
-            foreground = top
-            background = bottom
+            cells << "\e[38;#{indexed ? indexed[top] : color(top, background)}m" if last_top != top
+            cells << "\e[48;#{indexed ? indexed[bottom] : color(bottom, background)}m" if last_bottom != bottom
+            last_top = top
+            last_bottom = bottom
             cells << "▀"
           end
-          cells << "\e[0m" if foreground
+          cells << "\e[0m" if last_top
           cells << "\r\n"
         end
         cells
       end
 
-      def color(pixel)
+      def color(pixel, background)
+        pixel = Encoders.composite(pixel, background) if pixel & 255 != 255
         "2;#{CHANNELS[pixel >> 24]};#{CHANNELS[(pixel >> 16) & 255]};#{CHANNELS[(pixel >> 8) & 255]}"
       end
       private_class_method :color
@@ -241,19 +256,21 @@ module Termvas
     module Sixel
       module_function
 
-      def encode(bytes, width, height, palette: nil, quantize: :fixed)
+      def encode(bytes, width, height, palette: nil, quantize: :fixed, background: BLACK)
         quantize = quantize.to_sym
         raise ArgumentError, "unsupported Sixel quantizer: #{quantize}" unless %i[fixed median_cut].include?(quantize)
         if quantize == :median_cut
           raise ArgumentError, "palette cannot be combined with median cut" if palette
           require "tessel"
+          bytes = bytes.unpack("N*").map { |pixel| Encoders.composite(pixel, background) }.pack("N*")
           quantized, palette = Tessel::Quantize.quantize(Tessel::Image.from_rgba(width, height, bytes), colors: 256)
         end
         fixed_palette = palette.nil?
         palette ||= default_palette
         indices = quantized || begin
           nearest = Hash.new do |cache, pixel|
-            rgb = [pixel >> 24, (pixel >> 16) & 255, (pixel >> 8) & 255]
+            opaque = Encoders.composite(pixel, background)
+            rgb = [opaque >> 24, (opaque >> 16) & 255, (opaque >> 8) & 255]
             cache[pixel] = fixed_palette ? fixed_index(rgb, palette) : palette.each_index.min_by { |index| distance(rgb, palette[index]) }
           end
           bytes.unpack("N*").map { |pixel| nearest[pixel] }.pack("C*")

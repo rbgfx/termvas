@@ -133,6 +133,16 @@ sequences by default. To use Kitty or Sixel output there, set
 <code>allow-passthrough on</code> in tmux and select the protocol explicitly.
 Termvas then wraps its output in DCS passthrough.
 
+Kitty and iTerm2 draw transparent pixels over the color of the terminal. Half
+blocks and Sixel have no transparency, so Termvas draws them over black. On a
+light terminal, choose another color with <code>background:</code>:
+
+~~~ruby
+backend = Termvas::Backend.new(64, 64, protocol: :blocks, inline: true, background: [255, 255, 255])
+~~~
+
+On the command line, use <code>termvas view icon.png --background "#ffffff"</code>.
+
 Automatic detection also selects half blocks inside GNU screen. There, and in
 Terminal before macOS 26, Termvas draws half blocks with the 256-color palette
 because those programs misread 24-bit colors.

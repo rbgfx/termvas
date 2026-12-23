@@ -34,7 +34,7 @@ module Termvas
 
     attr_reader :width, :height, :protocol
 
-    def initialize(width, height, protocol: :auto, fit: :contain, max_fps: 30, quantize: :fixed, tmux: :auto, output: $stdout, input: $stdin, alt_screen: true, inline: false, smooth: false, **_options)
+    def initialize(width, height, protocol: :auto, fit: :contain, max_fps: 30, quantize: :fixed, tmux: :auto, output: $stdout, input: $stdin, alt_screen: true, inline: false, smooth: false, background: [0, 0, 0], **_options)
       super(Integer(width), Integer(height), "Termvas")
       @protocol = protocol == :auto ? Detector.protocol : protocol.to_sym
       @quantize = quantize.to_sym
@@ -45,6 +45,8 @@ module Termvas
       raise ArgumentError, "fit must be :contain or :none" unless %i[contain none].include?(@fit)
       @max_fps = max_fps.nil? ? nil : Float(max_fps)
       raise ArgumentError, "max_fps must be positive and finite" if @max_fps && (!@max_fps.positive? || !@max_fps.finite?)
+      raise ArgumentError, "background must be [red, green, blue] from 0 to 255" unless background.is_a?(Array) && background.length == 3 && background.all? { |channel| channel.is_a?(Integer) && channel.between?(0, 255) }
+      @background = background.dup.freeze
       @terminal = Terminal.new(input: input, output: output, alt_screen: alt_screen, tmux: tmux)
       @alt_screen = alt_screen
       @inline = inline
@@ -97,8 +99,8 @@ module Termvas
       when :iterm2
         require "tessel"
         Encoders::ITerm2.encode(Tessel::PNG.encode(Tessel::Image.from_rgba(width, height, bytes)), width: width, height: height)
-      when :sixel then "#{HOME}#{Encoders::Sixel.encode(bytes, width, height, quantize: @quantize)}"
-      else Encoders::Blocks.encode(bytes, width, height, previous: @previous).delete_suffix("\r\n")
+      when :sixel then "#{HOME}#{Encoders::Sixel.encode(bytes, width, height, quantize: @quantize, background: @background)}"
+      else Encoders::Blocks.encode(bytes, width, height, previous: @previous, background: @background).delete_suffix("\r\n")
       end
       encoded = place_inline(encoded, height) if @inline
       @terminal.write(@clear && !@inline ? "\e[2J#{encoded}" : encoded)

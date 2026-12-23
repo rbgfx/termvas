@@ -53,6 +53,32 @@ RSpec.describe Termvas do
     end
   end
 
+  it "draws transparent pixels over the background" do
+    pixels = [200, 0, 0, 0, 200, 0, 0, 128].pack("C*")
+    sixel = ->(**options) { Termvas::Encoders::Sixel.encode(pixels, 1, 2, palette: [[0, 0, 0], [100, 0, 0], [200, 0, 0], [255, 255, 255]], **options) }
+
+    expect(Termvas::Encoders::Blocks.encode(pixels, 1, 2, truecolor: true)).to include("\e[38;2;0;0;0m\e[48;2;100;0;0m")
+    expect(Termvas::Encoders::Blocks.encode(pixels, 1, 2, truecolor: true, background: [255, 255, 255])).to include("\e[38;2;255;255;255m\e[48;2;227;127;127m")
+    expect(Termvas::Encoders::Blocks.encode(pixels.byteslice(0, 4), 1, 1, truecolor: false, background: [255, 255, 255])).to include("\e[38;5;231m\e[48;5;231m")
+    expect(sixel.call).to end_with("#0@$#1A$\e\\")
+    expect(sixel.call(background: [255, 255, 255])).to match(/#3@\$#\dA\$\e\\\z/)
+    expect(Termvas::Encoders::Sixel.encode(pixels * 6, 1, 12, quantize: :median_cut, background: [255, 255, 255])).to include(";2;100;100;100")
+  end
+
+  it "draws backend frames over the background" do
+    draw = lambda do |**options|
+      output = StringIO.new
+      backend = Termvas::Backend.new(1, 2, protocol: :blocks, output: output, input: StringIO.new, alt_screen: false, **options)
+      backend.set_pixels([200, 0, 0, 0].pack("C4") * 2)
+      backend.close
+      output.string
+    end
+
+    expect(draw.call).to include("8;2;0;0;0m")
+    expect(draw.call(background: [10, 20, 30])).to include("8;2;10;20;30m")
+    expect { draw.call(background: "#ffffff") }.to raise_error(ArgumentError, /background/)
+  end
+
   it "moves over unchanged half-block cells" do
     black = [0, 0, 0, 255].pack("C4")
     first = black * 8
@@ -312,6 +338,21 @@ RSpec.describe Termvas do
       terminal = Termvas::Terminal.new(input: StringIO.new, output: slave, env: {})
 
       expect([terminal.size, terminal.cell_size]).to eq([[50, 20], [10, 18]])
+    end
+  end
+
+  def run_command(*arguments)
+    env = { "TERMVAS_PROTOCOL" => "blocks", "TERM_PROGRAM" => nil, "STY" => nil }
+    Open3.capture3(env, Gem.ruby, "-I#{File.expand_path("../lib", __dir__)}", File.expand_path("../exe/termvas", __dir__), *arguments, stdin_data: "")
+  end
+
+  it "views a transparent image over the given background" do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "clear.png")
+      File.binwrite(path, Tessel::PNG.encode(Tessel::Image.new(1, 2, fill: [200, 0, 0, 0])))
+
+      expect(run_command("view", path, "--background", "#ffcc00").first).to include("8;2;255;204;0m")
+      expect(run_command("view", path, "--background", "white")[1]).to start_with("termvas: color must be")
     end
   end
 
