@@ -367,19 +367,9 @@ module Termvas
       return self if @opened
       @opened = true
       @mouse_tracking = false
-      if @input.respond_to?(:tty?) && @input.tty?
-        if @input.respond_to?(:raw!)
-          @input.raw!
-          @raw = true
-        end
-        @output.write("\e[?1000h\e[?1003h\e[?1006h")
-        @mouse_tracking = true
-      end
-      install_signal_handlers
-      @output.write("\e[?1049h") if @alt_screen
-      @output.write("\e[?25l")
-      @output.flush
       at_exit { restore }
+      install_signal_handlers
+      enter
       self
     end
 
@@ -393,15 +383,7 @@ module Termvas
       return if @closed
       @closed = true
       restore_signal_handlers
-      begin
-        @output.write("\e[?25h\e[?1000l\e[?1003l\e[?1006l") if @mouse_tracking
-        @output.write("\e[?25h") unless @mouse_tracking
-        @output.write("\e[?1049l") if @alt_screen
-        @output.flush
-      ensure
-        @input.cooked! if @raw
-        @raw = false
-      end
+      leave
     end
 
     alias close restore
@@ -413,6 +395,35 @@ module Termvas
     end
 
     private
+
+    def enter
+      if @input.respond_to?(:tty?) && @input.tty?
+        if @input.respond_to?(:raw!)
+          @console_mode = @input.console_mode if @input.respond_to?(:console_mode)
+          @input.raw!
+          @raw = true
+        end
+        @output.write("\e[?1000h\e[?1003h\e[?1006h")
+        @mouse_tracking = true
+      end
+      @output.write("\e[?1049h") if @alt_screen
+      @output.write("\e[?25l")
+      @output.flush
+    end
+
+    # A signal can end the program in the middle of a frame, which leaves the colors of a cell active.
+    def leave
+      @output.write("\e[0m\e[?25h")
+      @output.write("\e[?1000l\e[?1003l\e[?1006l") if @mouse_tracking
+      @output.write("\e[?1049l") if @alt_screen
+      @output.flush
+    ensure
+      if @raw
+        # IO#cooked! sets its own flags, such as ISTRIP, which strips the high bit of UTF-8 input.
+        @console_mode ? @input.console_mode = @console_mode : @input.cooked!
+      end
+      @raw = false
+    end
 
     def reported_cell_size
       size = [0, 0, 0, 0].pack("S4")
@@ -427,12 +438,12 @@ module Termvas
     end
 
     def install_signal_handlers
-      handlers = { "WINCH" => proc { @resized = true }, "INT" => proc { restore }, "TERM" => proc { restore } }
+      # The at_exit hook restores the terminal, because a trap cannot write while it interrupts a write.
       exit_codes = { "INT" => 130, "TERM" => 143 }
-      handlers.each do |signal, handler|
+      %w[WINCH INT TERM].each do |signal|
         previous = nil
         previous = Signal.trap(signal) do |number|
-          handler.call
+          @resized = true if signal == "WINCH"
           previous.call(number) if previous.respond_to?(:call)
           exit(exit_codes[signal]) if exit_codes.key?(signal)
         end

@@ -222,6 +222,48 @@ RSpec.describe Termvas do
     end
   end
 
+  def spawn_backend(body)
+    script = <<~RUBY
+      require "termvas/rbgl"
+      backend = Termvas::Backend.new(80, 80, protocol: :blocks, max_fps: nil)
+      frames = [0, 255].map { |value| ([value, 0, 0, 255] * 6400).pack("C*") }
+      #{body}
+    RUBY
+    PTY.spawn(Gem.ruby, "-I#{File.expand_path("../lib", __dir__)}", "-e", script) do |output, input, pid|
+      Timeout.timeout(20) { yield output, input, pid }
+    rescue Timeout::Error
+      Process.kill(:KILL, pid)
+      raise
+    end
+  end
+
+  def drain(output)
+    screen = "".b
+    loop { screen << output.readpartial(4096) }
+  rescue EOFError, Errno::EIO
+    screen
+  end
+
+  it "puts back the terminal mode that it found" do
+    PTY.open do |_master, slave|
+      mode = -> { IO.popen(%w[stty -a], in: slave, &:read).split.reject { |flag| flag.end_with?("pendin") } }
+      before = mode.call
+      Termvas::Terminal.new(input: slave, output: StringIO.new).open.close
+
+      expect(mode.call).to eq(before)
+    end
+  end
+
+  it "restores the terminal when a signal interrupts a frame" do
+    spawn_backend("frames.cycle { |frame| backend.set_pixels(frame) }") do |output, _input, pid|
+      sleep 0.05 until output.wait_readable
+      sleep 1
+      Process.kill(:TERM, pid)
+      expect(drain(output)).to end_with("\e[0m\e[?25h\e[?1000l\e[?1003l\e[?1006l\e[?1049l".b)
+      expect(Process.wait2(pid).last.exitstatus).to eq(143)
+    end
+  end
+
   it "estimates cell pixels and accepts environment overrides" do
     terminal = Termvas::Terminal.new(env: { "TERMVAS_CELL_WIDTH" => "10", "TERMVAS_CELL_HEIGHT" => "20" })
     expect(terminal.cell_size).to eq([10, 20])

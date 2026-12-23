@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Put back the terminal mode that was active before the backend opened. The terminal previously kept flags that broke UTF-8 input in the shell.
+- Restore the terminal when a signal interrupts a frame, which previously raised `ThreadError` and left the alternate screen open.
 - Add `termvas play --loop`, and stop playback on Ctrl-C.
 - Pace `termvas play` by the frame interval regardless of decoding time, honor rates above 30 fps, and print one-line errors.
 - Fall back to the default terminal size when standard input is a socket.
