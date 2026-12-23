@@ -113,8 +113,10 @@ terminal area: one column by half a row per pixel for half blocks, and
 <code>#cell_size</code> pixels per cell for the image protocols. Mouse events
 always use the coordinates of the original frame. Use <code>fit: :none</code> to keep the source size.
 
-Inside tmux, Kitty and Sixel output uses DCS passthrough and requires
-<code>allow-passthrough on</code> in tmux.
+Inside tmux, automatic detection selects half blocks, because tmux drops image
+sequences by default. To use Kitty or Sixel output there, set
+<code>allow-passthrough on</code> in tmux and select the protocol explicitly.
+Termvas then wraps its output in DCS passthrough.
 
 ## SSH
 

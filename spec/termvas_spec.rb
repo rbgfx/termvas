@@ -337,6 +337,14 @@ RSpec.describe Termvas do
     end
   end
 
+  it "selects half blocks inside tmux unless a protocol is forced" do
+    env = { "KITTY_WINDOW_ID" => "1" }
+
+    expect(Termvas::Detector.protocol(env)).to eq(:kitty)
+    expect(Termvas::Detector.protocol(env.merge("TMUX" => "/tmp/tmux,1,0"))).to eq(:blocks)
+    expect(Termvas::Detector.protocol(env.merge("TMUX" => "/tmp/tmux,1,0", "TERMVAS_PROTOCOL" => "kitty"))).to eq(:kitty)
+  end
+
   it "estimates cell pixels and accepts environment overrides" do
     terminal = Termvas::Terminal.new(env: { "TERMVAS_CELL_WIDTH" => "10", "TERMVAS_CELL_HEIGHT" => "20" })
     expect(terminal.cell_size).to eq([10, 20])

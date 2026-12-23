@@ -323,6 +323,8 @@ module Termvas
     def self.protocol(env = ENV)
       forced = env["TERMVAS_PROTOCOL"]
       return forced.to_sym if forced
+      # The outer terminal's variables survive inside tmux, which drops image sequences by default.
+      return :blocks if env["TMUX"]
       return :kitty if env["TERM"] == "xterm-kitty" || env["KITTY_WINDOW_ID"] || %w[WezTerm ghostty].include?(env["TERM_PROGRAM"])
       return :iterm2 if env["TERM_PROGRAM"] == "iTerm.app"
       :blocks
