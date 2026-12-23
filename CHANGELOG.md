@@ -5,6 +5,9 @@
 - Deliver terminal input to `RBGL::GUI::Window#on` handlers, which ignored the plain hashes that the backend returned.
 - Include the framebuffer size in resize events so that a terminal resize no longer raises in `Window#poll_events_raw`.
 - Parse UTF-8 text input, Ctrl and Alt combinations, and F5-F12.
+- Draw every Kitty and Sixel frame at the top left instead of at the cursor position that the previous frame left.
+- Stop full-height half-block frames from scrolling the terminal, and repaint the whole frame after a terminal resize.
+- Declare square pixels in Sixel output, send only chunk flags in Kitty continuation chunks, and wrap each chunk separately for tmux.
 - Deliver a lone Escape key from the RBGL backend instead of holding it until the next key.
 - Recover from interrupted control sequences, which previously blocked all later input including Ctrl-C.
 - Report application-mode arrows, horizontal wheel steps, and extra mouse buttons correctly.

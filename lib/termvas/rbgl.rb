@@ -45,6 +45,8 @@ module Termvas
       @max_fps = max_fps.nil? ? nil : Float(max_fps)
       raise ArgumentError, "max_fps must be positive and finite" if @max_fps && (!@max_fps.positive? || !@max_fps.finite?)
       @terminal = Terminal.new(input: input, output: output, alt_screen: alt_screen, tmux: tmux)
+      @alt_screen = alt_screen
+      @clear = false
       @output = output
       @input = input
       @closed = false
@@ -70,20 +72,24 @@ module Termvas
         target_width, target_height = Scaler.contain(width, height, columns, rows)
         bytes, width, height = Scaler.nearest(bytes, width, height, target_width, target_height)
       end
-      @previous = nil if @previous_size && @previous_size != [width, height]
+      if @previous_size && @previous_size != [width, height]
+        @previous = nil
+        @clear = true
+      end
       return if @previous == bytes
       now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       return if @last_frame_at && @max_fps && now - @last_frame_at < 1.0 / @max_fps
 
       encoded = case @protocol
-      when :kitty then Encoders::Kitty.encode(bytes, width, height)
+      when :kitty then "\e[H#{Encoders::Kitty.encode(bytes, width, height)}"
       when :iterm2
         require "tessel"
         Encoders::ITerm2.encode(Tessel::PNG.encode(Tessel::Image.from_rgba(width, height, bytes)), width: width, height: height)
-      when :sixel then Encoders::Sixel.encode(bytes, width, height, quantize: @quantize)
-      else Encoders::Blocks.encode(bytes, width, height, previous: @previous)
+      when :sixel then "\e[H#{Encoders::Sixel.encode(bytes, width, height, quantize: @quantize)}"
+      else Encoders::Blocks.encode(bytes, width, height, previous: @previous).delete_suffix("\r\n")
       end
-      @terminal.write(encoded)
+      @terminal.write(@clear ? "\e[2J#{encoded}" : encoded)
+      @clear = false
       @previous = bytes.dup
       @previous_size = [width, height]
       @last_frame_at = now
@@ -92,6 +98,8 @@ module Termvas
     def poll_events
       return [] unless @input.respond_to?(:read_nonblock)
       resize = if @terminal.resized?
+        @previous = nil
+        @clear = true
         columns, rows = @terminal.size
         { type: :resize, width: @width, height: @height, columns: columns, rows: rows }
       end
@@ -99,10 +107,7 @@ module Termvas
       events = parse_input(bytes)
       events = map_mouse_events(events)
       events.unshift(resize) if resize
-      if events.any? { |event| event[:key] == :close }
-        @closed = true
-        @terminal.close
-      end
+      close if events.any? { |event| event[:key] == :close }
       events.map { |event| Event.new(event) }
     rescue IOError, Errno::EIO
       []
@@ -115,6 +120,7 @@ module Termvas
     def close
       return if @closed
       @closed = true
+      @terminal.write("\r\n") if @previous_size && !@alt_screen
       @terminal.close
     end
 

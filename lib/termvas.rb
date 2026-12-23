@@ -94,6 +94,8 @@ module Termvas
         chunks = encoded.scan(/.{1,4096}/m)
         chunks.each_with_index.map do |chunk, index|
           more = index == chunks.length - 1 ? 0 : 1
+          next "\e_Gq=2,m=#{more};#{chunk}\e\\" if index.positive?
+
           control = "a=T,f=32,s=#{width},v=#{height},i=#{id},q=2,m=#{more}"
           control << ",o=z" if compress
           "\e_G#{control};#{chunk}\e\\"
@@ -129,7 +131,7 @@ module Termvas
           end
           bytes.unpack("N*").map { |pixel| nearest[pixel] }.pack("C*")
         end
-        output = +"\ePq"
+        output = +"\ePq\"1;1;#{width};#{height}"
         palette.each_with_index { |(r, g, b), index| output << "##{index};2;#{r * 100 / 255};#{g * 100 / 255};#{b * 100 / 255}" }
         (0...height).step(6) do |band|
           sixel_rows(indices, width, band).each do |index, row|
@@ -377,7 +379,7 @@ module Termvas
     end
 
     def write(value)
-      value = "\ePtmux;\e#{value.gsub("\e", "\e\e")}\e\\" if @tmux
+      value = value.gsub(/\e[P_].*?\e\\/m) { |sequence| "\ePtmux;\e#{sequence.gsub("\e", "\e\e")}\e\\" } if @tmux
       @output.write(value)
       @output.flush
     end

@@ -264,6 +264,66 @@ RSpec.describe Termvas do
     expect(output.string).to eq("\ePtmux;\e\e\e_Ga=T;payload\e\e\\\e\\")
   end
 
+  it "wraps each Kitty chunk separately and leaves cursor movement to tmux" do
+    output = StringIO.new
+    Termvas::Terminal.new(output: output, alt_screen: false, tmux: true).write("\e[H\e_Gm=1;a\e\\\e_Gm=0;b\e\\")
+
+    expect(output.string).to start_with("\e[H\ePtmux;")
+    expect(output.string.scan("\ePtmux;").length).to eq(2)
+  end
+
+  it "repeats only the chunk flags in Kitty continuation chunks" do
+    output = Termvas::Encoders::Kitty.encode(Random.new(1).bytes(64 * 64 * 4), 64, 64, id: 9)
+    first, *rest = output.scan(/\e_G([^;]*);/).flatten
+
+    expect(first).to eq("a=T,f=32,s=64,v=64,i=9,q=2,m=1,o=z")
+    expect(rest.uniq).to eq(["q=2,m=1", "q=2,m=0"])
+  end
+
+  it "declares square pixels in Sixel output" do
+    expect(Termvas::Encoders::Sixel.encode("\0".b * 24, 3, 2)).to start_with("\ePq\"1;1;3;2#0;2;")
+  end
+
+  it "draws every image-protocol frame at the top left" do
+    %i[kitty sixel iterm2].each do |protocol|
+      output = StringIO.new
+      backend = Termvas::Backend.new(2, 2, protocol: protocol, max_fps: nil, tmux: false, output: output, input: StringIO.new, alt_screen: false)
+      frames = [255, 0].map do |value|
+        output.truncate(0)
+        output.rewind
+        backend.set_pixels([value].pack("C") * 16)
+        output.string.dup
+      end
+      expect(frames).to all(start_with("\e[H"))
+      backend.close
+    end
+  end
+
+  it "fills the last terminal row without scrolling" do
+    input = Struct.new(:winsize).new([2, 4])
+    output = StringIO.new
+    backend = Termvas::Backend.new(4, 4, protocol: :blocks, output: output, input: input, alt_screen: false)
+    backend.set_pixels("\xFF".b * 64)
+    expect(output.string.scan("\r\n").length).to eq(1)
+    backend.close
+    expect(output.string.scan("\r\n").length).to eq(2)
+  end
+
+  it "repaints the whole frame after a terminal resize" do
+    output = StringIO.new
+    backend = Termvas::Backend.new(2, 2, protocol: :blocks, max_fps: nil, output: output, input: StringIO.new, alt_screen: false)
+    pixels = "\xFF".b * 16
+    backend.set_pixels(pixels)
+    backend.instance_variable_get(:@terminal).instance_variable_set(:@resized, true)
+    backend.poll_events
+    backend.set_pixels(pixels)
+
+    expect(output.string.scan("▀").length).to eq(4)
+    expect(output.string).to include("\e[2J")
+  ensure
+    backend&.close
+  end
+
   it "enables and restores SGR mouse tracking for TTY input" do
     input = StringIO.new
     raw = false
