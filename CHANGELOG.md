@@ -4,7 +4,7 @@
 
 - Draw half blocks in 256 colors in GNU screen and in Terminal before macOS 26, which misread 24-bit colors.
 - Select half blocks inside GNU screen, where a Kitty image filled the screen with its encoded bytes.
-- Add `inline: true` to the RBGL backend, and use it in `termvas view` so that an image appears below the shell text instead of over it.
+- Add `inline: true` to the RBGL backend, and use it in `termvas view` so that an image appears below the shell text instead of over it. A tall image leaves two rows free for the shell prompt.
 - Read the terminal size from standard output when standard input is redirected.
 - Add `termvas --help`, and name the gems to install when `view` or `play` cannot load them.
 - Select half blocks inside tmux, where images disappeared when the outer terminal was Kitty.

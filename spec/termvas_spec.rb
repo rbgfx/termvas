@@ -241,7 +241,7 @@ RSpec.describe Termvas do
 
   it "prints an inline image below the existing text" do
     output = StringIO.new
-    input = Struct.new(:winsize).new([3, 4])
+    input = Struct.new(:winsize).new([4, 4])
     backend = Termvas::Backend.new(2, 8, protocol: :blocks, max_fps: nil, inline: true, output: output, input: input)
     white = "\xFF".b * 64
     backend.set_pixels(white)

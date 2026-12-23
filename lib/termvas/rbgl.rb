@@ -160,11 +160,13 @@ module Termvas
 
     def display_size(width, height)
       columns, rows = @terminal.size
-      return Scaler.contain(width, height, columns, @inline ? [rows - 1, 1].max : rows) if @protocol == :blocks
+      # Many shell prompts take two lines, which would scroll the top of a taller inline image away.
+      rows = [rows - 2, 1].max if @inline
+      return Scaler.contain(width, height, columns, rows) if @protocol == :blocks
 
       cell_width, cell_height = @terminal.cell_size
       # The cursor moves below an image, so an image on the last row would scroll the terminal.
-      available_height = [rows - 1, 1].max * cell_height
+      available_height = (@inline ? rows : [rows - 1, 1].max) * cell_height
       scale = [1.0, columns * cell_width.to_f / width, available_height.to_f / height].min
       [[(width * scale).floor, 1].max, [(height * scale).floor, 1].max]
     end
