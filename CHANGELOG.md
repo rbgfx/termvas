@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Add `button_name` to mouse press and release events, so that `Window#mouse_down?(:left)` works in a terminal.
 - Reduce images smoothly in `termvas view`, which dropped thin lines and small text. Pass `smooth: true` to the RBGL backend for the same result, or call `Termvas::Scaler.area`.
 - Draw half blocks in 256 colors in GNU screen and in Terminal before macOS 26, which misread 24-bit colors.
 - Select half blocks inside GNU screen, where a Kitty image filled the screen with its encoded bytes.

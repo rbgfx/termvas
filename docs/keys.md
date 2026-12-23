@@ -21,5 +21,7 @@ backend releases it after 50 ms; code that uses the parser directly calls
 
 SGR wheel events become `scroll` events with `dx` and `dy`; the parser reports
 one logical wheel step per terminal event. Mouse buttons are 0 (left), 1
-(middle), 2 (right), and 8 or higher for extra buttons. Terminals do not report
+(middle), 2 (right), and 8 or higher for extra buttons. Press and release events
+also have a `button_name` of `:left`, `:middle`, or `:right`, which is `nil` for
+extra buttons. RBGL's `Window#mouse_down?` uses these names. Terminals do not report
 key release events, so Termvas emits presses only.

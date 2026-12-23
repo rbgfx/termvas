@@ -308,6 +308,8 @@ module Termvas
     CSI_TILDE_KEYS = { 1 => :home, 2 => :insert, 3 => :delete, 4 => :end, 5 => :page_up, 6 => :page_down, 7 => :home, 8 => :end,
                        11 => :f1, 12 => :f2, 13 => :f3, 14 => :f4, 15 => :f5, 17 => :f6, 18 => :f7, 19 => :f8, 20 => :f9,
                        21 => :f10, 23 => :f11, 24 => :f12 }.freeze
+    BUTTON_NAMES = { 0 => :left, 1 => :middle, 2 => :right }.freeze
+    private_constant :BUTTON_NAMES
 
     def initialize
       @buffer = "".b
@@ -345,6 +347,7 @@ module Termvas
             event.merge!(type: :mouse_move, button: mouse_button(button))
           else
             event.merge!(type: match[4] == "M" ? :mouse_press : :mouse_release, button: mouse_button(button))
+            event[:button_name] = BUTTON_NAMES[event[:button]]
           end
           events << event
         elsif @buffer.start_with?("\e[")

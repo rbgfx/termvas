@@ -187,6 +187,14 @@ RSpec.describe Termvas do
     expect(events[2]).to include(type: :mouse_press, button: 8)
   end
 
+  it "names the mouse buttons as RBGL does" do
+    names = [0, 1, 2, 128].flat_map do |code|
+      Termvas::InputParser.new.feed("\e[<#{code};1;1M\e[<#{code};1;1m").map { |event| event.fetch(:button_name) }
+    end
+
+    expect(names).to eq([:left, :left, :middle, :middle, :right, :right, nil, nil])
+  end
+
   it "parses UTF-8 text split across reads" do
     parser = Termvas::InputParser.new
     first, second = "あé😀".b.unpack("a2a*")
@@ -231,7 +239,7 @@ RSpec.describe Termvas do
     backend = Termvas::Backend.new(4, 2, protocol: :blocks, max_fps: nil, output: output, input: input, alt_screen: false)
     backend.set_pixels([255, 255, 255, 255].pack("C4") * 8)
 
-    expect(backend.poll_events).to eq([{ type: :mouse_press, x: 1.0, y: 0.0, button: 0, modifiers: [] }])
+    expect(backend.poll_events).to eq([{ type: :mouse_press, x: 1.0, y: 0.0, button: 0, button_name: :left, modifiers: [] }])
   ensure
     backend&.close
   end
