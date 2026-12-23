@@ -174,20 +174,28 @@ module Termvas
   end
 
   class InputParser
-    CSI_KEYS = { "A" => :up, "B" => :down, "C" => :right, "D" => :left, "H" => :home, "F" => :end }.freeze
-    CSI_TILDE_KEYS = { 1 => :home, 2 => :insert, 3 => :delete, 4 => :end, 5 => :page_up, 6 => :page_down }.freeze
+    CSI_KEYS = { "A" => :up, "B" => :down, "C" => :right, "D" => :left, "H" => :home, "F" => :end,
+                 "P" => :f1, "Q" => :f2, "R" => :f3, "S" => :f4 }.freeze
+    CSI_TILDE_KEYS = { 1 => :home, 2 => :insert, 3 => :delete, 4 => :end, 5 => :page_up, 6 => :page_down, 7 => :home, 8 => :end,
+                       11 => :f1, 12 => :f2, 13 => :f3, 14 => :f4, 15 => :f5, 17 => :f6, 18 => :f7, 19 => :f8, 20 => :f9,
+                       21 => :f10, 23 => :f11, 24 => :f12 }.freeze
 
     def initialize
       @buffer = "".b
     end
 
     def feed(bytes)
-      @buffer << bytes
+      @buffer << bytes.b
       events = []
       loop do
         if @buffer.start_with?("\e[")
           sequence = @buffer.match(/\A\e\[[0-?]*[ -\/]*[@-~]/)
-          break unless sequence
+          unless sequence
+            prefix = @buffer[/\A\e\[[0-?]*[ -\/]*/]
+            break if prefix.bytesize == @buffer.bytesize
+            @buffer = @buffer.byteslice(prefix.bytesize..).to_s.b
+            next
+          end
           unless sequence[0].match?(/\A\e\[<\d+;\d+;\d+[Mm]\z|\A\e\[[0-9;]*[A-Za-z~]\z/)
             @buffer = @buffer.byteslice(sequence[0].bytesize..).to_s.b
             next
@@ -201,11 +209,13 @@ module Termvas
           button = match[1].to_i
           event = { x: match[2].to_i - 1, y: match[3].to_i - 1, modifiers: mouse_modifiers(button) }
           if button & 64 != 0
-            event.merge!(type: :scroll, dx: 0.0, dy: (button & 1).zero? ? 1.0 : -1.0)
+            step = (button & 1).zero? ? 1.0 : -1.0
+            horizontal = button & 2 != 0
+            event.merge!(type: :scroll, dx: horizontal ? step : 0.0, dy: horizontal ? 0.0 : step)
           elsif button & 32 != 0
-            event.merge!(type: :mouse_move, button: button & 3)
+            event.merge!(type: :mouse_move, button: mouse_button(button))
           else
-            event.merge!(type: match[4] == "M" ? :mouse_press : :mouse_release, button: button & 3)
+            event.merge!(type: match[4] == "M" ? :mouse_press : :mouse_release, button: mouse_button(button))
           end
           events << event
         elsif @buffer.start_with?("\e[")
@@ -224,28 +234,24 @@ module Termvas
           modifiers = match[2] == "Z" ? [:shift] : csi_modifiers(parameters[1] || 1)
           event[:modifiers] = modifiers unless modifiers.empty?
           events << event
-        elsif @buffer.start_with?("\eO")
+        elsif @buffer.start_with?("\eO") && (@buffer.bytesize < 3 || @buffer.getbyte(2).between?(64, 126))
           break if @buffer.bytesize < 3
-          key = { "P" => :f1, "Q" => :f2, "R" => :f3, "S" => :f4 }[@buffer.getbyte(2).chr] || @buffer.getbyte(2).chr.to_sym
+          final = @buffer.getbyte(2).chr
           @buffer = @buffer.byteslice(3..).to_s.b
-          events << { type: :key_press, key: key }
-        elsif @buffer.start_with?("\e")
-          break if @buffer.bytesize < 2
+          events << { type: :key_press, key: CSI_KEYS[final] || final.to_sym }
+        elsif @buffer.start_with?("\e\e")
           @buffer = @buffer.byteslice(1..).to_s.b
           events << { type: :key_press, key: :escape }
         else
-          byte = @buffer.getbyte(0)
-          break unless byte
-          @buffer = @buffer.byteslice(1..).to_s.b
-          key = case byte
-          when 3 then :close
-          when 9 then :tab
-          when 13 then :enter
-          when 127 then :backspace
-          when 32..126 then byte.chr.to_sym
-          else next
-          end
-          events << { type: :key_press, key: key, char: byte.chr }
+          alt = @buffer.start_with?("\e")
+          text = alt ? @buffer.byteslice(1..) : @buffer
+          length = character_length(text)
+          break if length.zero?
+          @buffer = text.byteslice(length..).to_s.b
+          event = character_event(text.byteslice(0, length))
+          next unless event
+          event = event.merge(modifiers: [:alt, *event[:modifiers]]) if alt
+          events << event
         end
       end
       events
@@ -257,7 +263,46 @@ module Termvas
       [{ type: :key_press, key: :escape }]
     end
 
+    def escape_pending?
+      @buffer == "\e"
+    end
+
     private
+
+    # Bytes of the next character, 1 for a byte that cannot start one, or 0 when more input is needed.
+    def character_length(bytes)
+      return 0 if bytes.empty?
+      length = case bytes.getbyte(0)
+      when 0xC2..0xDF then 2
+      when 0xE0..0xEF then 3
+      when 0xF0..0xF4 then 4
+      else return 1
+      end
+      available = bytes[/\A.[\x80-\xBF]{0,#{length - 1}}/mn].bytesize
+      return length if available == length
+      available == bytes.bytesize ? 0 : 1
+    end
+
+    def character_event(bytes)
+      if bytes.bytesize > 1
+        character = bytes.dup.force_encoding(Encoding::UTF_8)
+        return character.valid_encoding? ? { type: :key_press, key: character.to_sym, char: character } : nil
+      end
+      byte = bytes.getbyte(0)
+      event = { type: :key_press, char: byte.chr }
+      case byte
+      when 3 then event.merge(key: :close)
+      when 8, 127 then event.merge(key: :backspace)
+      when 9 then event.merge(key: :tab)
+      when 10, 13 then event.merge(key: :enter)
+      when 1..26 then event.merge(key: (byte + 96).chr.to_sym, modifiers: [:control])
+      when 32..126 then event.merge(key: byte.chr.to_sym)
+      end
+    end
+
+    def mouse_button(button)
+      (button & 3) + (button & 128 != 0 ? 8 : 0)
+    end
 
     def csi_modifiers(value)
       modifier_bits(value.to_i - 1)

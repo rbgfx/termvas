@@ -5,6 +5,9 @@ require "termvas"
 
 module Termvas
   class Backend < RBGL::GUI::Backend
+    ESCAPE_DELAY = 0.05
+    private_constant :ESCAPE_DELAY
+
     attr_reader :width, :height, :protocol
 
     def initialize(width, height, protocol: :auto, fit: :contain, max_fps: 30, quantize: :fixed, tmux: :auto, output: $stdout, input: $stdin, alt_screen: true, **_options)
@@ -25,6 +28,7 @@ module Termvas
       @previous = nil
       @parser = InputParser.new
       @last_frame_at = nil
+      @last_input_at = nil
       @terminal.open
     end
 
@@ -69,7 +73,7 @@ module Termvas
         { type: :resize, columns: columns, rows: rows }
       end
       bytes = @input.read_nonblock(4096, exception: false)
-      events = bytes.is_a?(String) ? @parser.feed(bytes) : []
+      events = parse_input(bytes)
       events = map_mouse_events(events)
       events.unshift(resize) if resize
       if events.any? { |event| event[:key] == :close }
@@ -92,6 +96,16 @@ module Termvas
     end
 
     private
+
+    def parse_input(bytes)
+      now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      if bytes.is_a?(String)
+        @last_input_at = now
+        return @parser.feed(bytes)
+      end
+
+      @parser.escape_pending? && now - @last_input_at >= ESCAPE_DELAY ? @parser.flush : []
+    end
 
     def map_mouse_events(events)
       return events unless @previous_size

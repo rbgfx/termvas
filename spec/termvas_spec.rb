@@ -109,6 +109,60 @@ RSpec.describe Termvas do
     expect(parser.feed("\e[<0;2;3Xy")).to eq([{ type: :key_press, key: :y, char: "y" }])
   end
 
+  it "keeps reading keys after an interrupted control sequence" do
+    parser = Termvas::InputParser.new
+
+    expect(parser.feed("\e[")).to eq([])
+    expect(parser.feed("\x03").map { |event| event[:key] }).to eq([:close])
+    expect(parser.feed("\eO\x03").map { |event| event[:key] }).to eq(%i[O close])
+  end
+
+  it "parses application-mode arrows and function keys" do
+    keys = Termvas::InputParser.new.feed("\eOA\eOH\eOP\e[15~\e[24~\e[1;2P")
+
+    expect(keys.map { |event| event[:key] }).to eq(%i[up home f1 f5 f12 f1])
+    expect(keys.last[:modifiers]).to eq([:shift])
+  end
+
+  it "separates horizontal wheel steps and extra buttons" do
+    events = Termvas::InputParser.new.feed("\e[<66;1;1M\e[<67;1;1M\e[<128;1;1M")
+
+    expect(events[0]).to include(type: :scroll, dx: 1.0, dy: 0.0)
+    expect(events[1]).to include(type: :scroll, dx: -1.0, dy: 0.0)
+    expect(events[2]).to include(type: :mouse_press, button: 8)
+  end
+
+  it "parses UTF-8 text split across reads" do
+    parser = Termvas::InputParser.new
+    first, second = "あé😀".b.unpack("a2a*")
+
+    expect(parser.feed(first)).to eq([])
+    expect(parser.feed(second).map { |event| event[:char] }).to eq(%w[あ é 😀])
+    expect(parser.feed("\xE3\xFFx".b).map { |event| event[:char] }).to eq(["x"])
+  end
+
+  it "reports control and alt modifiers on characters" do
+    events = Termvas::InputParser.new.feed("\x01\ex\e\e[A")
+
+    expect(events[0]).to include(key: :a, modifiers: [:control])
+    expect(events[1]).to include(key: :x, char: "x", modifiers: [:alt])
+    expect(events.drop(2).map { |event| event[:key] }).to eq(%i[escape up])
+  end
+
+  it "delivers a lone escape key without waiting for another key" do
+    backend = Termvas::Backend.new(1, 1, protocol: :blocks, output: StringIO.new, input: StringIO.new("\e"), alt_screen: false)
+    events = []
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+    while events.empty? && Process.clock_gettime(Process::CLOCK_MONOTONIC) < deadline
+      events = backend.poll_events
+      sleep 0.01
+    end
+
+    expect(events.map { |event| event[:key] }).to eq([:escape])
+  ensure
+    backend&.close
+  end
+
   it "maps terminal mouse cells into the displayed image" do
     input = Class.new do
       def initialize

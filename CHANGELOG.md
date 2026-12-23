@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Parse UTF-8 text input, Ctrl and Alt combinations, and F5-F12.
+- Deliver a lone Escape key from the RBGL backend instead of holding it until the next key.
+- Recover from interrupted control sequences, which previously blocked all later input including Ctrl-C.
+- Report application-mode arrows, horizontal wheel steps, and extra mouse buttons correctly.
 - Encode Sixel frames many times faster and stop writing passes for colors a band does not use.
 - Encode half-block and Kitty frames faster, and skip runs of unchanged half-block cells with one cursor movement.
 - Paint the missing half of the last row black when a half-block frame has an odd height.

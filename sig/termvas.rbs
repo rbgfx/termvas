@@ -6,4 +6,11 @@ module Termvas
     def size: () -> [Integer, Integer]
     def cell_size: () -> [Integer, Integer]
   end
+
+  class InputParser
+    def initialize: () -> void
+    def feed: (String bytes) -> Array[Hash[Symbol, untyped]]
+    def flush: () -> Array[Hash[Symbol, untyped]]
+    def escape_pending?: () -> bool
+  end
 end
