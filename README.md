@@ -22,7 +22,7 @@ Termvas presents RGBA frames in terminals through half blocks, Kitty, iTerm2, or
 - Kitty, iTerm2, and Sixel image protocols.
 - Image viewing and frame-sequence playback commands.
 - Split-safe CSI, keyboard, wheel, and SGR mouse input parsing.
-- Nearest-neighbor fitting for frames larger than the terminal.
+- Fast nearest-neighbor or smooth area-average fitting for frames larger than the terminal.
 - Terminal state restored on exit, on signals, and while the program is suspended.
 
 ## Installation
@@ -112,6 +112,21 @@ it.
 terminal area: one column by half a row per pixel for half blocks, and
 <code>#cell_size</code> pixels per cell for the image protocols. Mouse events
 always use the coordinates of the original frame. Use <code>fit: :none</code> to keep the source size.
+
+The backend reduces frames with nearest-neighbor sampling, which is fast enough
+for animation but drops thin lines and small text. For a photo or a screenshot,
+pass <code>smooth: true</code> to average the source pixels instead, as
+<code>termvas view</code> does:
+
+~~~ruby
+image = Tessel.read("screenshot.png")
+backend = Termvas::Backend.new(image.width, image.height, inline: true, smooth: true)
+backend.set_pixels(image.bytes, image.width, image.height)
+backend.close
+~~~
+
+<code>Termvas::Scaler.area(bytes, width, height, target_width, target_height)</code>
+does the same without a backend. It returns the reduced bytes, width, and height.
 
 Inside tmux, automatic detection selects half blocks, because tmux drops image
 sequences by default. To use Kitty or Sixel output there, set

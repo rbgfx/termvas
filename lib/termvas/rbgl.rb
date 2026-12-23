@@ -34,7 +34,7 @@ module Termvas
 
     attr_reader :width, :height, :protocol
 
-    def initialize(width, height, protocol: :auto, fit: :contain, max_fps: 30, quantize: :fixed, tmux: :auto, output: $stdout, input: $stdin, alt_screen: true, inline: false, **_options)
+    def initialize(width, height, protocol: :auto, fit: :contain, max_fps: 30, quantize: :fixed, tmux: :auto, output: $stdout, input: $stdin, alt_screen: true, inline: false, smooth: false, **_options)
       super(Integer(width), Integer(height), "Termvas")
       @protocol = protocol == :auto ? Detector.protocol : protocol.to_sym
       @quantize = quantize.to_sym
@@ -48,6 +48,7 @@ module Termvas
       @terminal = Terminal.new(input: input, output: output, alt_screen: alt_screen, tmux: tmux)
       @alt_screen = alt_screen
       @inline = inline
+      @smooth = smooth
       # Kitty deletes an earlier image when a new one has the same identifier.
       @kitty_id = inline ? Random.rand(2..2_147_483_647) : 1
       @clear = false
@@ -81,7 +82,7 @@ module Termvas
       source_size = [width, height]
       if @fit == :contain
         target_width, target_height = display_size(width, height)
-        bytes, width, height = Scaler.nearest(bytes, width, height, target_width, target_height)
+        bytes, width, height = Scaler.public_send(@smooth ? :area : :nearest, bytes, width, height, target_width, target_height)
       end
       if @previous_size && @previous_size != [width, height]
         @previous = nil

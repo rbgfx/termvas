@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "open3"
 require "pty"
 require "socket"
 require "stringio"
@@ -76,6 +77,37 @@ RSpec.describe Termvas do
     expect(Termvas::Scaler.nearest(bytes, 8, 8, 3, 2).drop(1)).to eq([3, 2])
     expect { Termvas::Scaler.nearest(bytes, 8, 8, 0, 2) }.to raise_error(ArgumentError)
     expect { Termvas::Scaler.nearest("", 8, 8, 3, 2) }.to raise_error(ArgumentError, /buffer size/)
+  end
+
+  it "averages the source pixels under each target pixel" do
+    row = [[0, 0, 0, 255], [90, 0, 0, 255], [30, 60, 255, 255]].flatten.pack("C*")
+
+    expect(Termvas::Scaler.area(row, 3, 1, 1, 1)).to eq([[40, 20, 85, 255].pack("C*"), 1, 1])
+    expect(Termvas::Scaler.area(row, 3, 1, 2, 1).first.bytes).to eq([30, 0, 0, 255, 50, 40, 170, 255])
+    expect(Termvas::Scaler.area(row, 1, 3, 1, 2).first.bytes).to eq([30, 0, 0, 255, 50, 40, 170, 255])
+    expect(Termvas::Scaler.area(row, 3, 1, 3, 1).first).to eq(row)
+    expect { Termvas::Scaler.area("", 3, 1, 1, 1) }.to raise_error(ArgumentError, /buffer size/)
+  end
+
+  it "weights averaged colors by their alpha" do
+    red_and_clear = [255, 0, 0, 255, 0, 0, 255, 0].pack("C*")
+
+    expect(Termvas::Scaler.area(red_and_clear, 2, 1, 1, 1).first.bytes).to eq([255, 0, 0, 128])
+    expect(Termvas::Scaler.area("\0".b * 8, 2, 1, 1, 1).first.bytes).to eq([0, 0, 0, 0])
+  end
+
+  it "keeps thin lines when it views a large image" do
+    root = File.expand_path("..", __dir__)
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "lines.png")
+      lines = [0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 200, 200, 200, 255].pack("C*") * 2 * 8
+      Tessel::Image.from_rgba(8, 8, lines).write(path)
+      env = { "COLUMNS" => "2", "LINES" => "24", "TERMVAS_PROTOCOL" => "blocks", "TERM_PROGRAM" => nil, "STY" => nil }
+      output, status = Open3.capture2(env, Gem.ruby, "-I#{root}/lib", "#{root}/exe/termvas", "view", path, stdin_data: "")
+
+      expect(status).to be_success
+      expect(output.scan(/38;2;[\d;]+m/).uniq).to eq(["38;2;50;50;50m"])
+    end
   end
 
   it "applies contain when fit is provided as a string" do

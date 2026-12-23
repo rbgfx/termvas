@@ -1,6 +1,12 @@
 module Termvas
   VERSION: String
 
+  module Scaler
+    def self.contain: (Integer width, Integer height, Integer columns, Integer rows) -> [Integer, Integer]
+    def self.nearest: (String bytes, Integer width, Integer height, Integer target_width, Integer target_height) -> [String, Integer, Integer]
+    def self.area: (String bytes, Integer width, Integer height, Integer target_width, Integer target_height) -> [String, Integer, Integer]
+  end
+
   class Terminal
     def initialize: (?input: untyped, ?output: untyped, ?alt_screen: bool, ?tmux: bool, ?env: Hash[String, String]) -> void
     def size: () -> [Integer, Integer]

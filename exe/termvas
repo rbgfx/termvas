@@ -37,7 +37,7 @@ elsif %w[view play].include?(command)
     raise ArgumentError, "at least one image is required" if files.empty?
     show = lambda do |path|
       image = Tessel.read(path)
-      backend ||= Termvas::Backend.new(image.width, image.height, protocol: protocol, max_fps: nil, inline: command == "view")
+      backend ||= Termvas::Backend.new(image.width, image.height, protocol: protocol, max_fps: nil, inline: command == "view", smooth: command == "view")
       backend.set_pixels(image.bytes, image.width, image.height)
     end
     if command == "view"

@@ -18,12 +18,7 @@ module Termvas
     end
 
     def nearest(bytes, width, height, target_width, target_height)
-      width, height, target_width, target_height = [width, height, target_width, target_height].map(&:to_i)
-      raise ArgumentError, "dimensions must be positive" unless [width, height, target_width, target_height].all?(&:positive?)
-      bytes = String.try_convert(bytes)
-      raise ArgumentError, "pixel buffer must be a String" unless bytes
-      expected_size = width * height * 4
-      raise ArgumentError, "pixel buffer size mismatch" unless bytes.bytesize == expected_size
+      bytes, width, height, target_width, target_height = validate(bytes, width, height, target_width, target_height)
       return [bytes, width, height] if width == target_width && height == target_height
       stride = width * 4
       columns = Array.new(target_width) { |x| x * width / target_width }
@@ -34,6 +29,100 @@ module Termvas
       end
       [output, target_width, target_height]
     end
+
+    # Averages the source pixels under each target pixel, which is slower than nearest but keeps thin lines and text visible.
+    def area(bytes, width, height, target_width, target_height)
+      bytes, width, height, target_width, target_height = validate(bytes, width, height, target_width, target_height)
+      return [bytes, width, height] if width == target_width && height == target_height
+
+      columns = spans(width, target_width)
+      rows = spans(height, target_height)
+      output = average_opaque(bytes, width, height, columns, rows) || average(bytes, width, height, columns, rows)
+      [output, target_width, target_height]
+    end
+
+    def validate(bytes, *dimensions)
+      dimensions = dimensions.map(&:to_i)
+      raise ArgumentError, "dimensions must be positive" unless dimensions.all?(&:positive?)
+      bytes = String.try_convert(bytes)
+      raise ArgumentError, "pixel buffer must be a String" unless bytes
+      raise ArgumentError, "pixel buffer size mismatch" unless bytes.bytesize == dimensions[0] * dimensions[1] * 4
+      [bytes, *dimensions]
+    end
+    private_class_method :validate
+
+    # The source positions under each target position, weighted by their overlap in units of 1 / target.
+    def spans(source, target)
+      Array.new(target) do |position|
+        first = position * source
+        last = first + source
+        (first / target..(last - 1) / target).map { |index| [index, [last, (index + 1) * target].min - [first, index * target].max] }
+      end
+    end
+    private_class_method :spans
+
+    # Adds whole rows as integers that hold a channel of each pixel in 32 bits.
+    # Returns nil for an image with transparent pixels, whose colors need a weight per pixel.
+    def average_opaque(bytes, width, height, columns, rows)
+      return if height >= 1 << 24
+
+      stride = width * 4
+      mask = ("000000ff" * width).to_i(16)
+      area = width * height
+      output = String.new(capacity: columns.length * rows.length * 4, encoding: Encoding::BINARY)
+      rows.each do |span|
+        red_row = green_row = blue_row = 0
+        span.each do |y, weight|
+          row = bytes.byteslice(y * stride, stride).unpack1("H*").to_i(16)
+          return unless row & mask == mask
+
+          red_row += (row >> 24 & mask) * weight
+          green_row += (row >> 16 & mask) * weight
+          blue_row += (row >> 8 & mask) * weight
+        end
+        reds, greens, blues = [red_row, green_row, blue_row].map { |sum| [sum.to_s(16).rjust(stride * 2, "0")].pack("H*").unpack("N*") }
+        columns.each do |column|
+          red = green = blue = 0
+          column.each do |x, weight|
+            red += reds[x] * weight
+            green += greens[x] * weight
+            blue += blues[x] * weight
+          end
+          output << red.fdiv(area).round << green.fdiv(area).round << blue.fdiv(area).round << 255
+        end
+      end
+      output
+    end
+    private_class_method :average_opaque
+
+    def average(bytes, width, height, columns, rows)
+      area = width * height
+      output = String.new(capacity: columns.length * rows.length * 4, encoding: Encoding::BINARY)
+      rows.each do |span|
+        columns.each do |column|
+          red = green = blue = alpha = 0
+          span.each do |y, row_weight|
+            column.each do |x, column_weight|
+              pixel = (y * width + x) * 4
+              coverage = bytes.getbyte(pixel + 3) * row_weight * column_weight
+              next if coverage.zero?
+
+              alpha += coverage
+              red += bytes.getbyte(pixel) * coverage
+              green += bytes.getbyte(pixel + 1) * coverage
+              blue += bytes.getbyte(pixel + 2) * coverage
+            end
+          end
+          if alpha.zero?
+            output << 0 << 0 << 0 << 0
+          else
+            output << red.fdiv(alpha).round << green.fdiv(alpha).round << blue.fdiv(alpha).round << alpha.fdiv(area).round
+          end
+        end
+      end
+      output
+    end
+    private_class_method :average
   end
 
   module Encoders
