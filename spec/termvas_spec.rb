@@ -208,6 +208,42 @@ RSpec.describe Termvas do
     window&.close
   end
 
+  it "dispatches input to rbgl window handlers" do
+    backend = Termvas::Backend.new(4, 2, protocol: :blocks, output: StringIO.new, input: StringIO.new("a\e[<0;2;1M"), alt_screen: false)
+    window = RBGL::GUI::Window.new(width: 4, height: 2, backend: backend)
+    received = []
+    window.on(:key_press) { |event| received << event.key }
+    window.on(:mouse_press) { |event| received << event.button }
+    window.step(0)
+
+    expect(received).to eq([:a, 0])
+  ensure
+    window&.close
+  end
+
+  it "keeps Hash access on polled events" do
+    backend = Termvas::Backend.new(1, 1, protocol: :blocks, output: StringIO.new, input: StringIO.new("a"), alt_screen: false)
+    event = backend.poll_events.first
+
+    expect(event[:type]).to eq(:key_press)
+    expect(event.key?(:modifiers)).to be(false)
+    expect(event.fetch(:char)).to eq("a")
+    expect(event.to_h).to eq(type: :key_press, key: :a, char: "a")
+  ensure
+    backend&.close
+  end
+
+  it "keeps the framebuffer size when the terminal is resized" do
+    backend = Termvas::Backend.new(8, 4, protocol: :blocks, output: StringIO.new, input: StringIO.new, alt_screen: false)
+    window = RBGL::GUI::Window.new(width: 8, height: 4, backend: backend)
+    backend.instance_variable_get(:@terminal).instance_variable_set(:@resized, true)
+
+    expect(window.poll_events_raw).to eq([{ type: :resize, width: 8, height: 4, columns: 80, rows: 24 }])
+    expect([window.width, window.height]).to eq([8, 4])
+  ensure
+    window&.close
+  end
+
   it "quantizes arbitrary colors before Sixel encoding" do
     pixels = [200, 30, 40, 255].pack("C*")
     expect(Termvas::Encoders::Sixel.encode(pixels, 1, 1)).to include("@")
@@ -274,7 +310,7 @@ RSpec.describe Termvas do
     backend = Termvas::Backend.new(8, 4, protocol: :blocks, output: output, input: StringIO.new, alt_screen: false)
     backend.instance_variable_get(:@terminal).instance_variable_set(:@resized, true)
 
-    expect(backend.poll_events).to eq([{ type: :resize, columns: 80, rows: 24 }])
+    expect(backend.poll_events).to eq([{ type: :resize, width: 8, height: 4, columns: 80, rows: 24 }])
     expect(backend.poll_events).to eq([])
   ensure
     backend&.close

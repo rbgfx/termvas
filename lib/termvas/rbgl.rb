@@ -4,6 +4,29 @@ require "rbgl"
 require "termvas"
 
 module Termvas
+  # An RBGL event that still answers the Hash methods earlier versions of Backend#poll_events exposed.
+  class Event < RBGL::GUI::Event
+    def initialize(attributes)
+      super(attributes.fetch(:type), **attributes)
+    end
+
+    def ==(other)
+      other.respond_to?(:to_h) && to_h == other.to_h
+    end
+
+    private
+
+    def method_missing(name, *args, &block)
+      return super if data.key?(name) || !data.respond_to?(name)
+
+      data.public_send(name, *args, &block)
+    end
+
+    def respond_to_missing?(name, include_private = false)
+      data.respond_to?(name) || super
+    end
+  end
+
   class Backend < RBGL::GUI::Backend
     ESCAPE_DELAY = 0.05
     private_constant :ESCAPE_DELAY
@@ -70,7 +93,7 @@ module Termvas
       return [] unless @input.respond_to?(:read_nonblock)
       resize = if @terminal.resized?
         columns, rows = @terminal.size
-        { type: :resize, columns: columns, rows: rows }
+        { type: :resize, width: @width, height: @height, columns: columns, rows: rows }
       end
       bytes = @input.read_nonblock(4096, exception: false)
       events = parse_input(bytes)
@@ -80,7 +103,7 @@ module Termvas
         @closed = true
         @terminal.close
       end
-      events
+      events.map { |event| Event.new(event) }
     rescue IOError, Errno::EIO
       []
     end
