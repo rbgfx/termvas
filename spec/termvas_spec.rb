@@ -341,9 +341,57 @@ RSpec.describe Termvas do
     end
   end
 
-  def run_command(*arguments)
+  def run_command(*arguments, load_path: [])
     env = { "TERMVAS_PROTOCOL" => "blocks", "TERM_PROGRAM" => nil, "STY" => nil }
-    Open3.capture3(env, Gem.ruby, "-I#{File.expand_path("../lib", __dir__)}", File.expand_path("../exe/termvas", __dir__), *arguments, stdin_data: "")
+    paths = [File.expand_path("../lib", __dir__), *load_path].map { |path| "-I#{path}" }
+    Open3.capture3(env, Gem.ruby, *paths, File.expand_path("../exe/termvas", __dir__), *arguments, stdin_data: "")
+  end
+
+  it "plays the frames of a GIF or APNG file for their own time" do
+    Dir.mktmpdir do |directory|
+      File.write(File.join(directory, "flipbook.rb"), <<~RUBY)
+        module Flipbook
+          Error = Class.new(StandardError)
+          Animation = Struct.new(:frames, :delays)
+          def self.read_animation(_path)
+            colors = [[200, 0, 0, 255], [0, 200, 0, 255], [0, 0, 200, 255]]
+            Animation.new(colors.map { |color| Tessel::Image.new(1, 2, fill: color) }, [Rational(1, 100), Rational(2, 5), Rational(1, 100)])
+          end
+        end
+      RUBY
+      gif = File.join(directory, "a.gif")
+      apng = File.join(directory, "a.png")
+      File.binwrite(gif, "GIF89a")
+      File.binwrite(apng, "\x89PNG\r\n\x1a\n\0\0\0\x08acTL".b)
+
+      [gif, apng].each do |path|
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        output, error, status = run_command("play", path, load_path: [directory])
+
+        expect([error, status.success?]).to eq(["", true])
+        expect(output.scan(/38;2;[\d;]+/)).to eq(["38;2;200;0;0", "38;2;0;200;0", "38;2;0;0;200"])
+        expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be >= 0.42
+      end
+      expect(run_command("view", gif, load_path: [directory]).first.scan(/38;2;[\d;]+/)).to eq(["38;2;200;0;0"])
+    end
+  end
+
+  it "plays a GIF with a Flipbook that does not report delays" do
+    Dir.mktmpdir do |directory|
+      File.write(File.join(directory, "flipbook.rb"), <<~RUBY)
+        module Flipbook
+          Error = Class.new(StandardError)
+          def self.read(_path) = Array.new(2) { |index| Tessel::Image.new(1, 2, fill: [index * 90, 0, 0, 255]) }
+        end
+      RUBY
+      gif = File.join(directory, "a.gif")
+      apng = File.join(directory, "a.png")
+      File.binwrite(gif, "GIF89a")
+      File.binwrite(apng, "\x89PNG\r\n\x1a\n\0\0\0\x08acTL".b)
+
+      expect(run_command("play", gif, "--fps", "100", load_path: [directory]).first.scan(/38;2;[\d;]+/)).to eq(["38;2;0;0;0", "38;2;90;0;0"])
+      expect(run_command("play", apng, load_path: [directory])[1]).to eq("termvas: APNG files need a Flipbook newer than 0.4.1\n")
+    end
   end
 
   it "views a transparent image over the given background" do
@@ -353,6 +401,17 @@ RSpec.describe Termvas do
 
       expect(run_command("view", path, "--background", "#ffcc00").first).to include("8;2;255;204;0m")
       expect(run_command("view", path, "--background", "white")[1]).to start_with("termvas: color must be")
+    end
+  end
+
+  it "names Flipbook when it cannot play a GIF" do
+    Dir.mktmpdir do |directory|
+      File.write(File.join(directory, "flipbook.rb"), "raise LoadError, 'cannot load such file -- flipbook'")
+      File.binwrite(File.join(directory, "a.gif"), "GIF89a")
+      _, error, status = run_command("play", File.join(directory, "a.gif"), load_path: [directory])
+
+      expect(status).not_to be_success
+      expect(error).to eq("termvas: GIF and APNG files need Flipbook; run `gem install flipbook`\n")
     end
   end
 

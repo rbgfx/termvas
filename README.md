@@ -20,7 +20,7 @@ Termvas presents RGBA frames in terminals through half blocks, Kitty, iTerm2, or
 - Automatic protocol detection with a manual override.
 - Half-block output that works in ordinary ANSI terminals.
 - Kitty, iTerm2, and Sixel image protocols.
-- Image viewing and frame-sequence playback commands.
+- Commands that view images and play GIF, APNG, and frame sequences.
 - Split-safe CSI, keyboard, wheel, and SGR mouse input parsing.
 - Fast nearest-neighbor or smooth area-average fitting for frames larger than the terminal.
 - Terminal state restored on exit, on signals, and while the program is suspended.
@@ -53,7 +53,7 @@ gem install termvas
 
 - Ruby 3.1 or newer.
 - Half-block output works in ANSI terminals; Kitty, iTerm2, and Sixel output require matching terminal support.
-- `require "termvas"` and `termvas doctor` need no extra gems. The RBGL backend needs `rbgl`; `view` / `play`, iTerm2 output, and median-cut Sixel quantization also need `tessel`.
+- `require "termvas"` and `termvas doctor` need no extra gems. The RBGL backend needs `rbgl`; `view` / `play`, iTerm2 output, and median-cut Sixel quantization also need `tessel`. GIF and APNG playback needs `flipbook`.
 
 ## Quick Start
 
@@ -64,9 +64,14 @@ termvas doctor
 termvas view image.png
 termvas play frames/*.png --fps 10
 termvas play frames/*.png --loop
+termvas play animation.gif
 ~~~
 
 Press Ctrl-C to stop playback and Ctrl-Z to suspend it.
+
+GIF and APNG files play at their own speed unless you pass <code>--fps</code>.
+Flipbook 0.4.1 and older read only GIF files and do not report their speed, so
+those play at 10 frames per second.
 
 Use the backend from Ruby:
 

@@ -4,7 +4,34 @@
 require "optparse"
 require "termvas"
 
-USAGE = "usage: termvas doctor | view IMAGE [--protocol NAME] [--background COLOR] | play IMAGE... [--fps N] [--loop] [--protocol NAME] [--background COLOR]"
+USAGE = <<~TEXT
+  usage: termvas doctor
+         termvas view IMAGE [--protocol NAME] [--background COLOR]
+         termvas play FILE... [--fps N] [--loop] [--protocol NAME] [--background COLOR]
+TEXT
+
+# GIF and APNG files, whose animation control chunk comes before the image data.
+def animation?(path)
+  bytes = File.binread(path)
+  bytes.start_with?("GIF8") || (bytes.start_with?("\x89PNG".b) && bytes[/acTL|IDAT/n] == "acTL")
+end
+
+# Returns each frame with its delay. Flipbook 0.4.1 and older read only GIF files and do not report delays.
+def read_animation(path)
+  require "flipbook"
+  if Flipbook.respond_to?(:read_animation)
+    animation = Flipbook.read_animation(path)
+    animation.frames.zip(animation.delays)
+  elsif File.binread(path, 4) == "GIF8"
+    Flipbook.read(path).map { |frame| [frame, nil] }
+  else
+    raise ArgumentError, "APNG files need a Flipbook newer than 0.4.1"
+  end
+rescue LoadError
+  raise ArgumentError, "GIF and APNG files need Flipbook; run `gem install flipbook`"
+rescue Flipbook::Error => error
+  raise ArgumentError, "#{path}: #{error.message}"
+end
 
 command = ARGV.shift
 if command == "doctor"
@@ -20,7 +47,7 @@ elsif %w[view play].include?(command)
   rescue LoadError => error
     abort "termvas: #{error.message}; run `gem install rbgl tessel`"
   end
-  fps = 10.0
+  fps = nil
   background = "#000000"
   protocol = :auto
   repeat = false
@@ -32,25 +59,26 @@ elsif %w[view play].include?(command)
       options.on("--background COLOR") { |value| background = value }
       options.on("--loop") { repeat = true }
     end.parse!(ARGV)
-    raise ArgumentError, "fps must be positive" unless fps.positive?
+    raise ArgumentError, "fps must be positive" if fps && !fps.positive?
     raise ArgumentError, "at least one image is required" if ARGV.empty?
     files = ARGV.flat_map { |path| File.directory?(path) ? Dir[File.join(path, "*.png")].sort : path }
     files = [files.first] if command == "view"
     raise ArgumentError, "at least one image is required" if files.empty?
     background = Tessel::Color.pack(background).unpack("C3")
-    show = lambda do |path|
-      image = Tessel.read(path)
+    show = lambda do |image|
       backend ||= Termvas::Backend.new(image.width, image.height, protocol: protocol, max_fps: nil, inline: command == "view", smooth: command == "view", background: background)
       backend.set_pixels(image.bytes, image.width, image.height)
     end
     if command == "view"
-      show.call(files.first)
+      show.call(File.binread(files.first, 4) == "GIF8" ? read_animation(files.first).first.first : Tessel.read(files.first))
     else
       clock = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }
       deadline = clock.call
-      (repeat ? files.cycle : files.each).each do |path|
-        show.call(path)
-        deadline = [deadline + 1.0 / fps, clock.call].max
+      animations = Hash.new { |cache, path| cache[path] = animation?(path) && read_animation(path) }
+      frames = (repeat ? files.cycle : files.each).lazy.flat_map { |path| animations[path] || [[Tessel.read(path), nil]] }
+      frames.each do |image, delay|
+        show.call(image)
+        deadline = [deadline + (fps ? 1 / fps : delay || 0.1), clock.call].max
         loop do
           suspend = backend.poll_events.any? { |event| event[:key] == :z && event.fetch(:modifiers, []).include?(:control) }
           Process.kill(:TSTP, Process.pid) if suspend
