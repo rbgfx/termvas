@@ -86,6 +86,7 @@ RSpec.describe Termvas do
     expect(Termvas::Scaler.area(row, 3, 1, 2, 1).first.bytes).to eq([30, 0, 0, 255, 50, 40, 170, 255])
     expect(Termvas::Scaler.area(row, 1, 3, 1, 2).first.bytes).to eq([30, 0, 0, 255, 50, 40, 170, 255])
     expect(Termvas::Scaler.area(row, 3, 1, 3, 1).first).to eq(row)
+    expect(Termvas::Scaler.area([10, 200, 255, 255].pack("C*") * 210, 30, 7, 11, 3).first.bytes.each_slice(4).uniq).to eq([[10, 200, 255, 255]])
     expect { Termvas::Scaler.area("", 3, 1, 1, 1) }.to raise_error(ArgumentError, /buffer size/)
   end
 

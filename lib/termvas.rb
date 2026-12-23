@@ -9,6 +9,9 @@ module Termvas
   class Error < StandardError; end
 
   module Scaler
+    WEIGHT_BITS = 16
+    private_constant :WEIGHT_BITS
+
     module_function
 
     def contain(width, height, columns, rows)
@@ -35,9 +38,8 @@ module Termvas
       bytes, width, height, target_width, target_height = validate(bytes, width, height, target_width, target_height)
       return [bytes, width, height] if width == target_width && height == target_height
 
-      columns = spans(width, target_width)
-      rows = spans(height, target_height)
-      output = average_opaque(bytes, width, height, columns, rows) || average(bytes, width, height, columns, rows)
+      output = average_opaque(bytes, width, height, target_width, target_height) ||
+        average(bytes, width, height, spans(width, target_width), spans(height, target_height))
       [output, target_width, target_height]
     end
 
@@ -61,39 +63,62 @@ module Termvas
     end
     private_class_method :spans
 
-    # Adds whole rows as integers that hold a channel of each pixel in 32 bits.
+    # Averages the rows and then the columns, which holds a whole row in one Integer with 32 bits for each pixel.
+    # The rounding in between can move a channel by one level.
     # Returns nil for an image with transparent pixels, whose colors need a weight per pixel.
-    def average_opaque(bytes, width, height, columns, rows)
-      return if height >= 1 << 24
-
+    def average_opaque(bytes, width, height, target_width, target_height)
       stride = width * 4
-      mask = ("000000ff" * width).to_i(16)
-      area = width * height
-      output = String.new(capacity: columns.length * rows.length * 4, encoding: Encoding::BINARY)
-      rows.each do |span|
-        red_row = green_row = blue_row = 0
-        span.each do |y, weight|
-          row = bytes.byteslice(y * stride, stride).unpack1("H*").to_i(16)
-          return unless row & mask == mask
+      rows = Array.new(height) { |y| row_to_integer(bytes.byteslice(y * stride, stride)) }
+      alpha = row_to_integer("\0\0\0\xFF".b * width)
+      return unless rows.all? { |row| row & alpha == alpha }
 
-          red_row += (row >> 24 & mask) * weight
-          green_row += (row >> 16 & mask) * weight
-          blue_row += (row >> 8 & mask) * weight
-        end
-        reds, greens, blues = [red_row, green_row, blue_row].map { |sum| [sum.to_s(16).rjust(stride * 2, "0")].pack("H*").unpack("N*") }
-        columns.each do |column|
-          red = green = blue = 0
-          column.each do |x, weight|
-            red += reds[x] * weight
-            green += greens[x] * weight
-            blue += blues[x] * weight
-          end
-          output << red.fdiv(area).round << green.fdiv(area).round << blue.fdiv(area).round << 255
-        end
-      end
-      output
+      columns = transpose(average_rows(rows, width, target_height, 8, 10)).map { |column| row_to_integer(column) }
+      transpose(average_rows(columns, target_height, target_width, 10, 8)).join
     end
     private_class_method :average_opaque
+
+    # Reads channels of `bits` bits and writes channels of `target_bits` bits. All higher bits of a pixel are set, so 8 bits give an opaque pixel.
+    def average_rows(rows, width, target, bits, target_bits)
+      ones = row_to_integer("\1\0\0\0".b * width)
+      mask = ones * ((1 << bits) - 1)
+      shift = WEIGHT_BITS + bits - target_bits
+      target_mask = ones * ((1 << target_bits) - 1)
+      half = ones << (shift - 1)
+      high_bits = ones * (0xffffffff >> target_bits * 3 << target_bits * 3)
+      spans(rows.length, target).map do |span|
+        red = green = blue = half
+        covered = weighted = 0
+        span.each do |index, overlap|
+          row = rows[index]
+          covered += overlap
+          weight = (covered << WEIGHT_BITS) / rows.length - weighted
+          weighted += weight
+          red += (row & mask) * weight
+          green += (row >> bits & mask) * weight
+          blue += (row >> bits * 2 & mask) * weight
+        end
+        channels = [red, green, blue].map { |sum| sum >> shift & target_mask }
+        integer_to_row(channels[0] | channels[1] << target_bits | channels[2] << target_bits * 2 | high_bits, width)
+      end
+    end
+    private_class_method :average_rows
+
+    def transpose(rows)
+      rows.map { |row| row.unpack("V*") }.transpose.map { |column| column.pack("V*") }
+    end
+    private_class_method :transpose
+
+    # Marshal copies the bytes of an Integer, which is many times faster than going through a hexadecimal String.
+    def row_to_integer(bytes)
+      length = Marshal.dump(bytes.bytesize / 2).byteslice(3..)
+      Marshal.load("\x04\bl+".b << length << bytes)
+    end
+    private_class_method :row_to_integer
+
+    def integer_to_row(integer, width)
+      Marshal.dump(integer).byteslice(-width * 4, width * 4)
+    end
+    private_class_method :integer_to_row
 
     def average(bytes, width, height, columns, rows)
       area = width * height
