@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Add `inline: true` to the RBGL backend, and use it in `termvas view` so that an image appears below the shell text instead of over it.
+- Read the terminal size from standard output when standard input is redirected.
+- Add `termvas --help`, and name the gems to install when `view` or `play` cannot load them.
 - Give the terminal back to the shell when the program is suspended, redraw after `fg`, and suspend `termvas play` on Ctrl-Z.
 - Put back the terminal mode that was active before the backend opened. The terminal previously kept flags that broke UTF-8 input in the shell.
 - Restore the terminal when a signal interrupts a frame, which previously raised `ThreadError` and left the alternate screen open.

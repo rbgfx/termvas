@@ -73,9 +73,21 @@ Use the backend from Ruby:
 ~~~ruby
 require "termvas/rbgl"
 
-backend = Termvas::Backend.new(320, 180, protocol: :blocks)
+backend = Termvas::Backend.new(320, 180, inline: true)
 backend.set_pixels(rgba_bytes, 320, 180)
 backend.close
+~~~
+
+<code>inline: true</code> prints the frame below the text that is already in the
+terminal, as <code>termvas view</code> does. Without it, the backend switches to
+the alternate screen, reads the keyboard and mouse, and restores the terminal
+when it closes. Use that mode for an interactive program:
+
+~~~ruby
+backend = Termvas::Backend.new(320, 180)
+window = RBGL::GUI::Window.new(width: 320, height: 180, backend: backend)
+window.on(:key_press) { |event| window.stop if event.key == :q }
+window.run { |context, delta_time| draw(context) }
 ~~~
 
 The backend expects top-down RGBA8 bytes. Set

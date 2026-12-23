@@ -222,6 +222,49 @@ RSpec.describe Termvas do
     end
   end
 
+  it "prints an inline image below the existing text" do
+    output = StringIO.new
+    input = Struct.new(:winsize).new([3, 4])
+    backend = Termvas::Backend.new(2, 8, protocol: :blocks, max_fps: nil, inline: true, output: output, input: input)
+    white = "\xFF".b * 64
+    backend.set_pixels(white)
+    first = output.string.dup
+    backend.set_pixels("\0".b * 64)
+    backend.close
+
+    expect(first).to start_with("\r\n\n\e[2A\e7\e8\e[38;2;255")
+    expect(first).to end_with("\e8\e[2B")
+    expect(output.string.delete_prefix(first)).to match(/\A\e8\e\[38;2;0;0;0m.*\e8\e\[2B\z/m)
+  end
+
+  it "keeps earlier inline Kitty images" do
+    identifiers = Array.new(2) do
+      output = StringIO.new
+      backend = Termvas::Backend.new(1, 1, protocol: :kitty, tmux: false, inline: true, output: output, input: StringIO.new)
+      backend.set_pixels("\0".b * 4)
+      output.string[/i=(\d+)/, 1]
+    end
+
+    expect(identifiers.uniq.length).to eq(2)
+  end
+
+  it "reads the terminal size from the output when the input is redirected" do
+    PTY.open do |_master, slave|
+      slave.winsize = [20, 50, 500, 360]
+      terminal = Termvas::Terminal.new(input: StringIO.new, output: slave, env: {})
+
+      expect([terminal.size, terminal.cell_size]).to eq([[50, 20], [10, 18]])
+    end
+  end
+
+  it "prints its usage" do
+    root = File.expand_path("..", __dir__)
+    usage = IO.popen([Gem.ruby, "-I#{root}/lib", "#{root}/exe/termvas", "--help"], &:read)
+
+    expect(usage).to start_with("usage: termvas")
+    expect(Process.last_status).to be_success
+  end
+
   def spawn_backend(body)
     script = <<~RUBY
       require "termvas/rbgl"

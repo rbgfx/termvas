@@ -351,16 +351,11 @@ module Termvas
     end
 
     def size
-      rows, columns = @input.winsize
-      return [columns, rows] if rows.to_i.positive? && columns.to_i.positive?
-
-      fallback_size
-    rescue SystemCallError, IOError, NoMethodError
-      fallback_size
+      window_size(@input) || window_size(@output) || fallback_size
     end
 
     def cell_size
-      width, height = reported_cell_size || [8, 16]
+      width, height = reported_cell_size(@input) || reported_cell_size(@output) || [8, 16]
       [environment_dimension("TERMVAS_CELL_WIDTH", width), environment_dimension("TERMVAS_CELL_HEIGHT", height)]
     end
 
@@ -439,9 +434,16 @@ module Termvas
       @raw = false
     end
 
-    def reported_cell_size
+    def window_size(io)
+      rows, columns = io.winsize
+      [columns, rows] if rows.to_i.positive? && columns.to_i.positive?
+    rescue SystemCallError, IOError, NoMethodError
+      nil
+    end
+
+    def reported_cell_size(io)
       size = [0, 0, 0, 0].pack("S4")
-      @input.ioctl(WINDOW_SIZE_REQUEST, size)
+      io.ioctl(WINDOW_SIZE_REQUEST, size)
       rows, columns, width, height = size.unpack("S4")
       return unless rows.positive? && columns.positive?
 

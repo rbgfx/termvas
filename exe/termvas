@@ -4,20 +4,28 @@
 require "optparse"
 require "termvas"
 
+USAGE = "usage: termvas doctor | view IMAGE [--protocol NAME] | play IMAGE... [--fps N] [--loop] [--protocol NAME]"
+
 command = ARGV.shift
 if command == "doctor"
   puts "protocol: #{Termvas::Detector.protocol}"
   puts "terminal: #{ENV['TERM'] || 'unknown'}"
   puts "size: #{IO.console&.winsize&.join('x') || 'unknown'}"
+elsif %w[--help -h].include?(command)
+  puts USAGE
 elsif %w[view play].include?(command)
-  require "termvas/rbgl"
-  require "tessel"
+  begin
+    require "termvas/rbgl"
+    require "tessel"
+  rescue LoadError => error
+    abort "termvas: #{error.message}; run `gem install rbgl tessel`"
+  end
   fps = 10.0
   protocol = :auto
   repeat = false
   backend = nil
   begin
-    OptionParser.new do |options|
+    OptionParser.new(USAGE) do |options|
       options.on("--fps N", Float) { |value| fps = value }
       options.on("--protocol NAME") { |value| protocol = value.to_sym }
       options.on("--loop") { repeat = true }
@@ -29,7 +37,7 @@ elsif %w[view play].include?(command)
     raise ArgumentError, "at least one image is required" if files.empty?
     show = lambda do |path|
       image = Tessel.read(path)
-      backend ||= Termvas::Backend.new(image.width, image.height, protocol: protocol, max_fps: nil, alt_screen: command == "play")
+      backend ||= Termvas::Backend.new(image.width, image.height, protocol: protocol, max_fps: nil, inline: command == "view")
       backend.set_pixels(image.bytes, image.width, image.height)
     end
     if command == "view"
@@ -56,6 +64,6 @@ elsif %w[view play].include?(command)
   end
   backend.close
 else
-  warn "usage: termvas doctor | view IMAGE [--protocol NAME] | play IMAGE... [--fps N] [--loop] [--protocol NAME]"
+  warn USAGE
   exit 1
 end

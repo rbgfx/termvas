@@ -29,11 +29,12 @@ module Termvas
 
   class Backend < RBGL::GUI::Backend
     ESCAPE_DELAY = 0.05
-    private_constant :ESCAPE_DELAY
+    HOME = "\e[H"
+    private_constant :ESCAPE_DELAY, :HOME
 
     attr_reader :width, :height, :protocol
 
-    def initialize(width, height, protocol: :auto, fit: :contain, max_fps: 30, quantize: :fixed, tmux: :auto, output: $stdout, input: $stdin, alt_screen: true, **_options)
+    def initialize(width, height, protocol: :auto, fit: :contain, max_fps: 30, quantize: :fixed, tmux: :auto, output: $stdout, input: $stdin, alt_screen: true, inline: false, **_options)
       super(Integer(width), Integer(height), "Termvas")
       @protocol = protocol == :auto ? Detector.protocol : protocol.to_sym
       @quantize = quantize.to_sym
@@ -46,6 +47,9 @@ module Termvas
       raise ArgumentError, "max_fps must be positive and finite" if @max_fps && (!@max_fps.positive? || !@max_fps.finite?)
       @terminal = Terminal.new(input: input, output: output, alt_screen: alt_screen, tmux: tmux)
       @alt_screen = alt_screen
+      @inline = inline
+      # Kitty deletes an earlier image when a new one has the same identifier.
+      @kitty_id = inline ? Random.rand(2..2_147_483_647) : 1
       @clear = false
       @output = output
       @input = input
@@ -54,10 +58,13 @@ module Termvas
       @parser = InputParser.new
       @last_frame_at = nil
       @last_input_at = nil
-      @terminal.open
+      open
     end
 
-    def open = (@terminal.open; self)
+    def open
+      @terminal.open unless @inline
+      self
+    end
 
     def present(framebuffer)
       pixels = framebuffer.respond_to?(:to_rgba_bytes) ? framebuffer.to_rgba_bytes : framebuffer
@@ -85,14 +92,15 @@ module Termvas
       return if @last_frame_at && @max_fps && now - @last_frame_at < 1.0 / @max_fps
 
       encoded = case @protocol
-      when :kitty then "\e[H#{Encoders::Kitty.encode(bytes, width, height)}"
+      when :kitty then "#{HOME}#{Encoders::Kitty.encode(bytes, width, height, id: @kitty_id)}"
       when :iterm2
         require "tessel"
         Encoders::ITerm2.encode(Tessel::PNG.encode(Tessel::Image.from_rgba(width, height, bytes)), width: width, height: height)
-      when :sixel then "\e[H#{Encoders::Sixel.encode(bytes, width, height, quantize: @quantize)}"
+      when :sixel then "#{HOME}#{Encoders::Sixel.encode(bytes, width, height, quantize: @quantize)}"
       else Encoders::Blocks.encode(bytes, width, height, previous: @previous).delete_suffix("\r\n")
       end
-      @terminal.write(@clear ? "\e[2J#{encoded}" : encoded)
+      encoded = place_inline(encoded, height) if @inline
+      @terminal.write(@clear && !@inline ? "\e[2J#{encoded}" : encoded)
       @clear = false
       @previous = bytes.dup
       @previous_size = [width, height]
@@ -125,11 +133,20 @@ module Termvas
     def close
       return if @closed
       @closed = true
+      return if @inline
       @terminal.write("\r\n") if @previous_size && !@alt_screen
       @terminal.close
     end
 
     private
+
+    # Reserving the rows first keeps the saved position valid when the image reaches the bottom of the screen.
+    def place_inline(encoded, height)
+      cell_height = @protocol == :blocks ? 2 : @terminal.cell_size.last
+      rows = (height.to_f / cell_height).ceil
+      reserve = "\r#{"\n" * rows}\e[#{rows}A\e7" if @previous.nil?
+      "#{reserve}\e8#{encoded.delete_prefix(HOME)}\e8\e[#{rows}B"
+    end
 
     def parse_input(bytes)
       now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -143,7 +160,7 @@ module Termvas
 
     def display_size(width, height)
       columns, rows = @terminal.size
-      return Scaler.contain(width, height, columns, rows) if @protocol == :blocks
+      return Scaler.contain(width, height, columns, @inline ? [rows - 1, 1].max : rows) if @protocol == :blocks
 
       cell_width, cell_height = @terminal.cell_size
       # The cursor moves below an image, so an image on the last row would scroll the terminal.
