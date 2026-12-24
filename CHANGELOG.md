@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Stop scaling a still image again each time the program passes it, and skip the work for frames that `max_fps` drops. A 60 fps `Window#run` loop that draws a moving 1280x720 framebuffer takes about half the CPU time.
 - Report key releases, so that `Window#key_down?` becomes false again. The RBGL backend asks for the Kitty keyboard protocol, which Kitty, Ghostty, WezTerm, foot, iTerm2, and others implement. In other terminals, a key counts as released when it stops repeating. `Backend#poll_events` now also returns `:key_release` events with the same `key`. If your program reads `event[:key]` from `poll_events`, check that `event[:type]` is `:key_press`.
 - Report `:focus` and `:blur` events in terminals that send them.
 - Compare whole rows first in half-block frames, which halves the encoding time of a typical game frame.

@@ -778,6 +778,27 @@ RSpec.describe Termvas do
     backend&.close
   end
 
+  it "redraws a still image when the terminal size changes or the program reuses its buffer" do
+    input = Struct.new(:winsize).new([4, 8])
+    output = StringIO.new
+    backend = Termvas::Backend.new(16, 16, protocol: :blocks, max_fps: nil, output: output, input: input, alt_screen: false)
+    pixels = "\xFF".b * 16 * 16 * 4
+    draw = lambda do
+      output.truncate(0)
+      output.rewind
+      backend.set_pixels(pixels)
+      output.string.scan("▀").length
+    end
+
+    expect([draw.call, draw.call]).to eq([32, 0])
+    input.winsize = [2, 4]
+    expect([draw.call, draw.call]).to eq([8, 0])
+    pixels.setbyte(0, 0)
+    expect([draw.call, draw.call]).to eq([1, 0])
+  ensure
+    backend&.close
+  end
+
   it "enables and restores SGR mouse tracking for TTY input" do
     input = StringIO.new
     raw = false

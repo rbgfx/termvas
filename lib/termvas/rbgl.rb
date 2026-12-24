@@ -74,42 +74,15 @@ module Termvas
     end
 
     def present(framebuffer)
+      now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      return if throttled?(now)
+
       pixels = framebuffer.respond_to?(:to_rgba_bytes) ? framebuffer.to_rgba_bytes : framebuffer
-      set_pixels(pixels, framebuffer.width, framebuffer.height)
+      draw(pixels, framebuffer.width, framebuffer.height, now)
     end
 
     def set_pixels(bytes, width = @width, height = @height)
-      bytes = validate_rgba_buffer(bytes, width, height)
-      width, height = Integer(width), Integer(height)
-      suspend_if_requested
-      source_size = [width, height]
-      if @fit == :contain
-        target_width, target_height = display_size(width, height)
-        bytes, width, height = Scaler.public_send(@smooth ? :area : :nearest, bytes, width, height, target_width, target_height)
-      end
-      if @previous_size && @previous_size != [width, height]
-        @previous = nil
-        @clear = true
-      end
-      return if @previous == bytes
-      now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      return if @last_frame_at && @max_fps && now - @last_frame_at < 1.0 / @max_fps
-
-      encoded = case @protocol
-      when :kitty then "#{HOME}#{Encoders::Kitty.encode(bytes, width, height, id: @kitty_id)}"
-      when :iterm2
-        require "tessel"
-        Encoders::ITerm2.encode(Tessel::PNG.encode(Tessel::Image.from_rgba(width, height, bytes)), width: width, height: height)
-      when :sixel then "#{HOME}#{Encoders::Sixel.encode(bytes, width, height, quantize: @quantize, background: @background)}"
-      else Encoders::Blocks.encode(bytes, width, height, previous: @previous, background: @background).delete_suffix("\r\n")
-      end
-      encoded = place_inline(encoded, height) if @inline
-      @terminal.write(@clear && !@inline ? "\e[2J#{encoded}" : encoded)
-      @clear = false
-      @previous = bytes.dup
-      @previous_size = [width, height]
-      @source_size = source_size
-      @last_frame_at = now
+      draw(bytes, width, height, Process.clock_gettime(Process::CLOCK_MONOTONIC))
     end
 
     def poll_events
@@ -145,6 +118,46 @@ module Termvas
     end
 
     private
+
+    def draw(bytes, width, height, now)
+      bytes = validate_rgba_buffer(bytes, width, height)
+      width, height = Integer(width), Integer(height)
+      suspend_if_requested
+      source = bytes
+      source_size = [width, height]
+      target_size = @fit == :contain ? display_size(width, height) : source_size
+      if @previous_size && @previous_size != target_size
+        @previous = nil
+        @clear = true
+      end
+      # Comparing the source first saves scaling a still image again for every frame of the program.
+      return if @previous && @source_size == source_size && @source == source
+      return if throttled?(now)
+
+      bytes, width, height = Scaler.public_send(@smooth ? :area : :nearest, bytes, width, height, *target_size) if @fit == :contain
+      return if @previous == bytes
+
+      encoded = case @protocol
+      when :kitty then "#{HOME}#{Encoders::Kitty.encode(bytes, width, height, id: @kitty_id)}"
+      when :iterm2
+        require "tessel"
+        Encoders::ITerm2.encode(Tessel::PNG.encode(Tessel::Image.from_rgba(width, height, bytes)), width: width, height: height)
+      when :sixel then "#{HOME}#{Encoders::Sixel.encode(bytes, width, height, quantize: @quantize, background: @background)}"
+      else Encoders::Blocks.encode(bytes, width, height, previous: @previous, background: @background).delete_suffix("\r\n")
+      end
+      encoded = place_inline(encoded, height) if @inline
+      @terminal.write(@clear && !@inline ? "\e[2J#{encoded}" : encoded)
+      @clear = false
+      @previous = bytes.dup
+      @previous_size = [width, height]
+      @source = source.dup
+      @source_size = source_size
+      @last_frame_at = now
+    end
+
+    def throttled?(now)
+      @last_frame_at && @max_fps && now - @last_frame_at < 1.0 / @max_fps
+    end
 
     def suspend_if_requested
       return unless @terminal.suspend_if_requested
