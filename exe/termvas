@@ -6,8 +6,8 @@ require "termvas"
 
 USAGE = <<~TEXT
   usage: termvas doctor
-         termvas view IMAGE [--protocol NAME] [--background COLOR]
-         termvas play FILE... [--fps N] [--loop] [--protocol NAME] [--background COLOR]
+         termvas view IMAGE [--enlarge] [--protocol NAME] [--background COLOR]
+         termvas play FILE... [--fps N] [--loop] [--enlarge] [--protocol NAME] [--background COLOR]
 TEXT
 
 # GIF and APNG files, whose animation control chunk comes before the image data.
@@ -51,6 +51,7 @@ elsif %w[view play].include?(command)
   background = "#000000"
   protocol = :auto
   repeat = false
+  enlarge = false
   backend = nil
   begin
     OptionParser.new(USAGE) do |options|
@@ -58,6 +59,7 @@ elsif %w[view play].include?(command)
       options.on("--protocol NAME") { |value| protocol = value.to_sym }
       options.on("--background COLOR") { |value| background = value }
       options.on("--loop") { repeat = true }
+      options.on("--enlarge") { enlarge = true }
     end.parse!(ARGV)
     raise ArgumentError, "fps must be positive" if fps && !fps.positive?
     raise ArgumentError, "at least one image is required" if ARGV.empty?
@@ -66,7 +68,7 @@ elsif %w[view play].include?(command)
     raise ArgumentError, "at least one image is required" if files.empty?
     background = Tessel::Color.pack(background).unpack("C3")
     show = lambda do |image|
-      backend ||= Termvas::Backend.new(image.width, image.height, protocol: protocol, max_fps: nil, inline: command == "view", smooth: command == "view", background: background)
+      backend ||= Termvas::Backend.new(image.width, image.height, protocol: protocol, max_fps: nil, inline: command == "view", smooth: command == "view", enlarge: enlarge, background: background)
       backend.set_pixels(image.bytes, image.width, image.height)
     end
     if command == "view"

@@ -24,6 +24,7 @@ Termvas presents RGBA frames in terminals through half blocks, Kitty, iTerm2, or
 - Split-safe CSI, keyboard, wheel, and SGR mouse input parsing.
 - Key releases, reported by the terminal or detected when a key stops repeating.
 - Fast nearest-neighbor or smooth area-average fitting for frames larger than the terminal.
+- Small frames enlarged by a whole number, for pixel art and games.
 - Terminal state restored on exit, on signals, and while the program is suspended.
 
 ## Installation
@@ -187,6 +188,18 @@ needs RBGL 1.1.0 or newer.
 terminal area: one column by half a row per pixel for half blocks, and
 <code>#cell_size</code> pixels per cell for the image protocols. Mouse events
 always use the coordinates of the original frame. Use <code>fit: :none</code> to keep the source size.
+
+Smaller frames keep their size, so a game with a framebuffer of 160 × 90 pixels is
+tiny in Kitty, iTerm2, and Sixel output. Pass <code>enlarge: true</code> to draw
+each pixel as the largest square that fits into the terminal:
+
+~~~ruby
+backend = Termvas::Backend.new(160, 90, enlarge: true)
+~~~
+
+A frame that covers a large window takes longer to encode, above all with Sixel.
+Pass a number, such as <code>enlarge: 4</code>, to limit the size of the squares. On
+the command line, use <code>termvas view icon.png --enlarge</code>.
 
 The backend reduces frames with nearest-neighbor sampling, which is fast enough
 for animation but drops thin lines and small text. For a photo or a screenshot,

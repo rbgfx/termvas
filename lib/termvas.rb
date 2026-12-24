@@ -26,9 +26,13 @@ module Termvas
       stride = width * 4
       columns = Array.new(target_width) { |x| x * width / target_width }
       output = String.new(capacity: target_width * target_height * 4, encoding: Encoding::BINARY)
+      row = source_y = nil
       target_height.times do |y|
-        row = bytes.byteslice(y * height / target_height * stride, stride).unpack("N*")
-        output << row.values_at(*columns).pack("N*")
+        if source_y != y * height / target_height
+          source_y = y * height / target_height
+          row = bytes.byteslice(source_y * stride, stride).unpack("N*").values_at(*columns).pack("N*")
+        end
+        output << row
       end
       [output, target_width, target_height]
     end

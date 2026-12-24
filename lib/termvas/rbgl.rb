@@ -38,7 +38,7 @@ module Termvas
 
     attr_reader :width, :height, :protocol
 
-    def initialize(width, height, protocol: :auto, fit: :contain, max_fps: 30, quantize: :fixed, tmux: :auto, output: $stdout, input: $stdin, alt_screen: true, inline: false, smooth: false, background: [0, 0, 0], **_options)
+    def initialize(width, height, protocol: :auto, fit: :contain, max_fps: 30, quantize: :fixed, tmux: :auto, output: $stdout, input: $stdin, alt_screen: true, inline: false, smooth: false, enlarge: false, background: [0, 0, 0], **_options)
       super(Integer(width), Integer(height), "Termvas")
       @protocol = protocol == :auto ? Detector.protocol : protocol.to_sym
       @quantize = quantize.to_sym
@@ -47,6 +47,9 @@ module Termvas
       raise ArgumentError, "unsupported terminal protocol: #{@protocol}" unless %i[blocks kitty iterm2 sixel].include?(@protocol)
       @fit = fit.to_sym
       raise ArgumentError, "fit must be :contain or :none" unless %i[contain none].include?(@fit)
+      raise ArgumentError, "enlarge must be true, false, or a positive integer" unless [true, false].include?(enlarge) || (enlarge.is_a?(Integer) && enlarge.positive?)
+      raise ArgumentError, "enlarge needs fit: :contain" if enlarge && @fit == :none
+      @enlarge = enlarge
       @max_fps = max_fps.nil? ? nil : Float(max_fps)
       raise ArgumentError, "max_fps must be positive and finite" if @max_fps && (!@max_fps.positive? || !@max_fps.finite?)
       raise ArgumentError, "background must be [red, green, blue] from 0 to 255" unless background.is_a?(Array) && background.length == 3 && background.all? { |channel| channel.is_a?(Integer) && channel.between?(0, 255) }
@@ -153,7 +156,7 @@ module Termvas
       return if @previous && @source_size == source_size && @source == source
       return if throttled?(now)
 
-      bytes, width, height = Scaler.public_send(@smooth ? :area : :nearest, bytes, width, height, *target_size) if @fit == :contain
+      bytes, width, height = Scaler.public_send(@smooth && target_size.first <= width ? :area : :nearest, bytes, width, height, *target_size) if @fit == :contain
       return if @previous == bytes
 
       encoded = case @protocol
@@ -238,13 +241,26 @@ module Termvas
       columns, rows = @terminal.size
       # Many shell prompts take two lines, which would scroll the top of a taller inline image away.
       rows = [rows - 2, 1].max if @inline
-      return Scaler.contain(width, height, columns, rows) if @protocol == :blocks
+      if @protocol == :blocks
+        factor = enlargement(width, height, columns, rows * 2)
+        return factor > 1 ? [width * factor, height * factor] : Scaler.contain(width, height, columns, rows)
+      end
 
       cell_width, cell_height = @terminal.cell_size
       # The cursor moves below an image, so an image on the last row would scroll the terminal.
       available_height = (@inline ? rows : [rows - 1, 1].max) * cell_height
+      factor = enlargement(width, height, columns * cell_width, available_height)
+      return [width * factor, height * factor] if factor > 1
+
       scale = [1.0, columns * cell_width.to_f / width, available_height.to_f / height].min
       [[(width * scale).floor, 1].max, [(height * scale).floor, 1].max]
+    end
+
+    # A whole number keeps the pixels of the frame square and equal in size.
+    def enlargement(width, height, available_width, available_height)
+      return 1 unless @enlarge
+
+      [available_width / width, available_height / height, *(@enlarge unless @enlarge == true)].min
     end
 
     def map_mouse_events(events)

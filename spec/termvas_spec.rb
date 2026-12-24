@@ -698,6 +698,38 @@ RSpec.describe Termvas do
     backend&.close
   end
 
+  it "enlarges small frames by a whole number" do
+    size = lambda do |protocol, enlarge, width: 20, height: 9|
+      input = Struct.new(:winsize).new([5, 10])
+      backend = Termvas::Backend.new(width, height, protocol: protocol, tmux: false, output: StringIO.new, input: input, alt_screen: false, smooth: true, enlarge: enlarge)
+      backend.set_pixels("\xFF".b * (width * height * 4))
+      backend.instance_variable_get(:@previous_size)
+    ensure
+      backend&.close
+    end
+
+    # The terminal has 80 x 64 pixels above its last row, or 10 x 10 half blocks.
+    expect(size.call(:kitty, true)).to eq([80, 36])
+    expect(size.call(:kitty, 3)).to eq([60, 27])
+    expect(size.call(:kitty, false)).to eq([20, 9])
+    expect(size.call(:kitty, true, width: 160)).to eq([80, 4])
+    expect(size.call(:blocks, true, width: 4, height: 3)).to eq([8, 6])
+    [0, 1.5, "2"].each { |value| expect { size.call(:kitty, value) }.to raise_error(ArgumentError, /enlarge/) }
+    expect { Termvas::Backend.new(1, 1, fit: :none, enlarge: true, output: StringIO.new, input: StringIO.new) }.to raise_error(ArgumentError, /enlarge/)
+  end
+
+  it "enlarges an image on the command line" do
+    root = File.expand_path("..", __dir__)
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "icon.png")
+      Tessel::Image.new(2, 2, fill: "#ff0000").write(path)
+      env = { "COLUMNS" => "7", "LINES" => "24", "TERM_PROGRAM" => nil, "STY" => nil }
+      output, = Open3.capture2(env, Gem.ruby, "-I#{root}/lib", "#{root}/exe/termvas", "view", path, "--enlarge", "--protocol", "blocks", stdin_data: "")
+
+      expect(output.scan(/m( +)\e/).flatten).to eq([" " * 6] * 3)
+    end
+  end
+
   it "maps the mouse to framebuffer pixels when the frame is scaled" do
     { blocks: [40.0, 32.0], kitty: [50.0, 40.0] }.each do |protocol, position|
       input = Class.new do
