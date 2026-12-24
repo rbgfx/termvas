@@ -89,6 +89,15 @@ RSpec.describe Termvas do
     expect(Termvas::Encoders::Blocks.encode(first, 4, 2, previous: first)).to eq("\e[H\r\n")
   end
 
+  it "sends one color for a cell of one color and swaps the half block instead of both colors" do
+    red, blue = [255, 0, 0, 255], [0, 0, 255, 255]
+    frame = [red, blue, red, blue, red, red, blue, blue, red, blue].flatten.pack("C*")
+    encoded = Termvas::Encoders::Blocks.encode(frame, 5, 2, truecolor: true)
+
+    # Column by column, the top and bottom pixels are red/red, blue/blue, red/blue, blue/red, and red/blue.
+    expect(encoded).to eq("\e[H\e[48;2;255;0;0m \e[48;2;0;0;255m \e[38;2;255;0;0m▀▄▀\e[0m\r\n")
+  end
+
   it "writes one Sixel pass for each color used in a band" do
     palette = [[0, 0, 0], [255, 0, 0], [0, 255, 0]]
     pixels = [0, 0, 0, 0, 0, 1].flat_map { |index| [*palette[index], 255] }.pack("C*")
@@ -133,7 +142,7 @@ RSpec.describe Termvas do
       output, status = Open3.capture2(env, Gem.ruby, "-I#{root}/lib", "#{root}/exe/termvas", "view", path, stdin_data: "")
 
       expect(status).to be_success
-      expect(output.scan(/38;2;[\d;]+m/).uniq).to eq(["38;2;50;50;50m"])
+      expect(output.scan(/48;2;[\d;]+m/).uniq).to eq(["48;2;50;50;50m"])
     end
   end
 
@@ -451,7 +460,7 @@ RSpec.describe Termvas do
       PTY.spawn(*command) do |output, input, pid|
         Timeout.timeout(20) do
           screen = +""
-          screen << output.readpartial(4096) until screen.include?("▀".b)
+          screen << output.readpartial(4096) until screen.include?("\e[48;")
           input.write("\x03")
           _, status = Process.wait2(pid)
           expect(status.exitstatus).to eq(0)
@@ -473,9 +482,9 @@ RSpec.describe Termvas do
     backend.set_pixels("\0".b * 64)
     backend.close
 
-    expect(first).to start_with("\r\n\n\e[2A\e7\e8\e[38;2;255")
+    expect(first).to start_with("\r\n\n\e[2A\e7\e8\e[48;2;255")
     expect(first).to end_with("\e8\e[2B")
-    expect(output.string.delete_prefix(first)).to match(/\A\e8\e\[38;2;0;0;0m.*\e8\e\[2B\z/m)
+    expect(output.string.delete_prefix(first)).to match(/\A\e8\e\[48;2;0;0;0m.*\e8\e\[2B\z/m)
   end
 
   it "keeps earlier inline Kitty images" do
@@ -526,10 +535,10 @@ RSpec.describe Termvas do
         output, error, status = run_command("play", path, load_path: [directory])
 
         expect([error, status.success?]).to eq(["", true])
-        expect(output.scan(/38;2;[\d;]+/)).to eq(["38;2;200;0;0", "38;2;0;200;0", "38;2;0;0;200"])
+        expect(output.scan(/48;2;[\d;]+/)).to eq(["48;2;200;0;0", "48;2;0;200;0", "48;2;0;0;200"])
         expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be >= 0.42
       end
-      expect(run_command("view", gif, load_path: [directory]).first.scan(/38;2;[\d;]+/)).to eq(["38;2;200;0;0"])
+      expect(run_command("view", gif, load_path: [directory]).first.scan(/48;2;[\d;]+/)).to eq(["48;2;200;0;0"])
     end
   end
 
@@ -546,7 +555,7 @@ RSpec.describe Termvas do
       File.binwrite(gif, "GIF89a")
       File.binwrite(apng, "\x89PNG\r\n\x1a\n\0\0\0\x08acTL".b)
 
-      expect(run_command("play", gif, "--fps", "100", load_path: [directory]).first.scan(/38;2;[\d;]+/)).to eq(["38;2;0;0;0", "38;2;90;0;0"])
+      expect(run_command("play", gif, "--fps", "100", load_path: [directory]).first.scan(/48;2;[\d;]+/)).to eq(["48;2;0;0;0", "48;2;90;0;0"])
       expect(run_command("play", apng, load_path: [directory])[1]).to eq("termvas: APNG files need a Flipbook newer than 0.4.1\n")
     end
   end
@@ -632,11 +641,11 @@ RSpec.describe Termvas do
         wait_for = ->(text) { screen << output.readpartial(4096) until screen.slice!(/.*?#{Regexp.escape(text.b)}/mn) }
         Timeout.timeout(20) do
           input.puts([Gem.ruby, "-I#{root}/lib", "#{root}/exe/termvas", "play", path, "--loop", "--protocol", "blocks"].join(" "))
-          wait_for.call("▀")
+          wait_for.call("\e[48;")
           input.write("\x1A")
           wait_for.call("\e[?1049l")
           input.puts("echo shell-$((40 + 2)); fg")
-          ["shell-42", "\e[?1049h", "\e[2J", "▀"].each(&wait_for)
+          ["shell-42", "\e[?1049h", "\e[2J", "\e[48;"].each(&wait_for)
           input.write("\e[122;5:3u\x03")
           wait_for.call("\e[?1049l")
           input.puts("echo status-$?")
@@ -948,7 +957,7 @@ RSpec.describe Termvas do
     backend.poll_events
     backend.set_pixels(pixels)
 
-    expect(output.string.scan("▀").length).to eq(4)
+    expect(output.string.scan("  \e[0m").length).to eq(2)
     expect(output.string).to include("\e[2J")
   ensure
     backend&.close
@@ -963,7 +972,7 @@ RSpec.describe Termvas do
       output.truncate(0)
       output.rewind
       backend.set_pixels(pixels)
-      output.string.scan("▀").length
+      output.string.scan(/[▀▄ ]/).length
     end
 
     expect([draw.call, draw.call]).to eq([32, 0])

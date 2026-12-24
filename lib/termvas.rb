@@ -197,13 +197,22 @@ module Termvas
               cells << "\e[#{unchanged}C"
               unchanged = 0
             end
+            # A cell of one color needs only a background. The lower half block swaps the colors that are already set.
+            if top == bottom
+              cells << "\e[48;#{indexed ? indexed[bottom] : color(bottom, background)}m" if last_bottom != bottom
+              last_bottom = bottom
+              cells << " "
+              next
+            end
+            block = "▀"
+            top, bottom, block = bottom, top, "▄" if last_top != top && last_bottom != bottom && (last_top == bottom || last_bottom == top)
             cells << "\e[38;#{indexed ? indexed[top] : color(top, background)}m" if last_top != top
             cells << "\e[48;#{indexed ? indexed[bottom] : color(bottom, background)}m" if last_bottom != bottom
             last_top = top
             last_bottom = bottom
-            cells << "▀"
+            cells << block
           end
-          cells << "\e[0m" if last_top
+          cells << "\e[0m" if last_bottom
           cells << "\r\n"
         end
         cells
