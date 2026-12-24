@@ -347,12 +347,21 @@ module Termvas
     KEYPAD_KEYS = [*"0123456789./*-+\r=,".chars, :left, :right, :up, :down, :page_up, :page_down, :home, :end, :insert, :delete]
       .each_with_index.to_h { |key, index| [57_399 + index, key] }.freeze
     PRIVATE_CODES = (0xE000..0xF8FF)
-    private_constant :BUTTON_NAMES, :FOCUS_EVENTS, :KEYPAD_KEYS, :PRIVATE_CODES
+    # Positions in pixels can be negative while a button is held outside the window.
+    MOUSE = /\A\e\[<(\d+);(-?\d+);(-?\d+)([Mm])/
+    MOUSE_START = /\A\e\[<[\d;-]*\z/
+    private_constant :BUTTON_NAMES, :FOCUS_EVENTS, :KEYPAD_KEYS, :PRIVATE_CODES, :MOUSE, :MOUSE_START
 
     def initialize
       @buffer = "".b
       @held = {}
       @reports_releases = false
+      @pixel_mode = nil
+    end
+
+    # Whether the terminal answered that it can report mouse positions in pixels.
+    def pixel_mode?
+      !@pixel_mode.nil?
     end
 
     # Whether the key is down and the terminal will report its release.
@@ -364,7 +373,9 @@ module Termvas
       @buffer << bytes.b
       events = []
       loop do
-        if @buffer.start_with?("\e[")
+        mouse = @buffer.match(MOUSE)
+        break if @buffer.match?(MOUSE_START)
+        if !mouse && @buffer.start_with?("\e[")
           sequence = @buffer.match(/\A\e\[[0-?]*[ -\/]*[@-~]/)
           unless sequence
             prefix = @buffer[/\A\e\[[0-?]*[ -\/]*/]
@@ -372,19 +383,19 @@ module Termvas
             @buffer = @buffer.byteslice(prefix.bytesize..).to_s.b
             next
           end
-          unless sequence[0].match?(/\A\e\[<\d+;\d+;\d+[Mm]\z|\A\e\[[0-9;:]*[A-Za-z~]\z/)
+          unless sequence[0].match?(/\A\e\[[0-9;:]*[A-Za-z~]\z/)
             @reports_releases = $1.to_i.anybits?(2) if sequence[0] =~ /\A\e\[\?(\d+)u\z/
+            # The answer is 1 when the mode is on and 2 when it is off. Other values mean that the terminal does not have it.
+            @pixel_mode = { "1" => :on, "2" => :off }[$1] if sequence[0] =~ /\A\e\[\?1016;(\d+)\$y\z/
             @buffer = @buffer.byteslice(sequence[0].bytesize..).to_s.b
             next
           end
         end
-        if @buffer.start_with?("\e[<")
-          match = @buffer.match(/\A\e\[<([0-9]+);([0-9]+);([0-9]+)([Mm])/
-          )
-          break unless match
-          @buffer = @buffer.byteslice(match[0].bytesize..).to_s.b
-          button = match[1].to_i
-          event = { x: match[2].to_i - 1, y: match[3].to_i - 1, modifiers: mouse_modifiers(button) }
+        if mouse
+          @buffer = mouse.post_match.b
+          button = mouse[1].to_i
+          event = { x: mouse[2].to_i - 1, y: mouse[3].to_i - 1, modifiers: mouse_modifiers(button) }
+          event[:pixels] = true if @pixel_mode == :on
           if button & 64 != 0
             step = (button & 1).zero? ? 1.0 : -1.0
             horizontal = button & 2 != 0
@@ -392,7 +403,7 @@ module Termvas
           elsif button & 32 != 0
             event.merge!(type: :mouse_move, button: mouse_button(button))
           else
-            event.merge!(type: match[4] == "M" ? :mouse_press : :mouse_release, button: mouse_button(button))
+            event.merge!(type: mouse[4] == "M" ? :mouse_press : :mouse_release, button: mouse_button(button))
             event[:button_name] = BUTTON_NAMES[event[:button]]
           end
           events << event
@@ -594,12 +605,15 @@ module Termvas
     private_constant :KEY_REPORTS
 
     # `key_releases` asks the terminal for the Kitty keyboard protocol and focus events, which InputParser reads. Other terminals ignore the request.
-    def initialize(input: $stdin, output: $stdout, alt_screen: true, tmux: false, env: ENV, key_releases: false)
+    # `mouse_pixels` lets query_support ask for mouse positions in pixels.
+    def initialize(input: $stdin, output: $stdout, alt_screen: true, tmux: false, env: ENV, key_releases: false, mouse_pixels: false)
       @input = input
       @output = output
       @alt_screen = alt_screen
       @env = env
       @key_releases = key_releases
+      @mouse_pixels = mouse_pixels
+      @pixel_mode = false
       @queried = false
       @closed = false
       @opened = false
@@ -644,11 +658,20 @@ module Termvas
 
     alias close restore
 
-    # Asks whether the terminal reports key releases. InputParser reads the answer, so call this only when more input will be read.
-    def query_key_releases
-      return if @queried || !@key_releases || !@mouse_tracking
+    # Asks which of the requested reports the terminal has. InputParser reads the answers, so call this only when more input will be read.
+    def query_support
+      return if @queried || !@mouse_tracking
       @queried = true
-      @output.write("\e[?u")
+      @output.write("\e[?u") if @key_releases
+      @output.write("\e[?1016$p") if @mouse_pixels
+      @output.flush
+    end
+
+    # Turns on mouse positions in pixels. The second query marks the place in the input where they start.
+    def enable_mouse_pixels
+      return if @pixel_mode || !@mouse_pixels || !@mouse_tracking
+      @pixel_mode = true
+      @output.write("\e[?1016h\e[?1016$p")
       @output.flush
     end
 
@@ -661,6 +684,7 @@ module Termvas
       Process.kill(:TSTP, Process.pid)
       Signal.trap("TSTP", handler)
       enter
+      @queried = false
       @resized = true
     end
 
@@ -694,6 +718,8 @@ module Termvas
     def leave
       @output.write("\e[?1004l\e[<u") if @key_releases && @mouse_tracking
       @output.write("\e[0m\e[?25h")
+      @output.write("\e[?1016l") if @pixel_mode
+      @pixel_mode = false
       @output.write("\e[?1000l\e[?1003l\e[?1006l") if @mouse_tracking
       @output.write("\e[?1049l") if @alt_screen
       @output.flush

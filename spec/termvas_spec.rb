@@ -647,6 +647,71 @@ RSpec.describe Termvas do
     end
   end
 
+  describe "mouse positions in pixels" do
+    # Yields a backend that draws an 80x80 frame at half size, a method that types terminal input, and the output.
+    def with_terminal(protocol: :kitty)
+      PTY.open do |master, slave|
+        slave.winsize = [6, 10, 80, 96]
+        output = StringIO.new
+        backend = Termvas::Backend.new(80, 160, protocol: protocol, tmux: false, output: output, input: slave, alt_screen: false)
+        backend.set_pixels("\0".b * (80 * 160 * 4))
+        type = lambda do |bytes|
+          master.write(bytes)
+          IO.select([slave], nil, nil, 5)
+          backend.poll_events
+        end
+        yield backend, type, output
+      ensure
+        backend&.close
+      end
+    end
+
+    it "turns them on when the terminal has them" do
+      with_terminal do |backend, type, output|
+        expect(backend.poll_events).to eq([])
+        expect(output.string).to end_with("\e[?1016$p")
+        expect(type.call("\e[<0;3;2M").first.to_h).to include(type: :mouse_press, x: 32.0, y: 32.0)
+
+        expect(type.call("\e[?1016;2$y")).to eq([])
+        expect(output.string).to end_with("\e[?1016h\e[?1016$p")
+        events = type.call("\e[<35;2;1M\e[?1016;1$y\e[<32;12;8M\e[<32;13;8M")
+
+        expect(events.map { |event| [event[:x], event[:y]] }).to eq([[16.0, 0.0], [22.0, 14.0], [24.0, 14.0]])
+        expect(events.last.to_h.keys).to contain_exactly(:x, :y, :modifiers, :type, :button)
+        backend.close
+        expect(output.string).to include("\e[?1016l\e[?1000l")
+      end
+    end
+
+    it "keeps cells when the terminal does not know the mode" do
+      with_terminal do |backend, type, output|
+        backend.poll_events
+        expect(type.call("\e[?1016;0$y\e[<0;3;2M").first.to_h).to include(x: 32.0, y: 32.0)
+        backend.close
+        expect(output.string).not_to match(/1016[hl]/)
+      end
+    end
+
+    it "does not ask for them with half blocks" do
+      with_terminal(protocol: :blocks) do |backend, _type, output|
+        backend.poll_events
+        expect(output.string).not_to include("1016")
+      end
+    end
+
+    it "reads negative positions and reports only releases outside the image" do
+      parser = Termvas::InputParser.new
+      expect(parser.feed("\e[<32;-")).to eq([])
+      expect(parser.feed("5;3Mq").map { |event| event.values_at(:x, :y, :key) }).to eq([[-6, 2, nil], [nil, nil, :q]])
+
+      with_terminal do |backend, type, _output|
+        backend.poll_events
+        events = type.call("\e[?1016;1$y\e[<32;-5;3M\e[<0;-5;3m")
+        expect(events.map(&:type)).to eq([:mouse_release])
+      end
+    end
+  end
+
   it "presents changed frames through an rbgl window" do
     output = StringIO.new
     backend = Termvas::Backend.new(1, 2, protocol: :blocks, max_fps: nil, output: output, input: StringIO.new, alt_screen: false)
@@ -756,6 +821,35 @@ RSpec.describe Termvas do
     expect(output.scan(/#(\d+)[^;\d]/).flatten).to match_array(defined.keys)
   end
 
+  it "encodes only the Sixel bands that changed since the previous frame" do
+    first = Array.new(18) { |y| [y * 10, 0, 0, 255] * 4 }
+    second = first.dup.tap { |rows| rows[7] = [0, 0, 255, 255] * 4 }
+    first, second = [first, second].map { |rows| rows.flatten.pack("C*") }
+    bands = {}
+    Termvas::Encoders::Sixel.encode(first, 4, 18, bands: bands)
+    expected = Termvas::Encoders::Sixel.encode(second, 4, 18)
+
+    expect(Termvas::Encoders::Sixel).to receive(:encode_band).once.and_call_original
+    expect(Termvas::Encoders::Sixel.encode(second, 4, 18, bands: bands)).to eq(expected)
+  end
+
+  it "draws the same Sixel frame after the terminal size changed" do
+    input = Struct.new(:winsize).new([2, 4])
+    draw = lambda do |*sizes|
+      output = StringIO.new
+      backend = Termvas::Backend.new(64, 64, protocol: :sixel, max_fps: nil, output: output, input: input, alt_screen: false)
+      sizes.each do |size|
+        input.winsize = size
+        output.truncate(0)
+        output.rewind
+        backend.set_pixels("\xFF".b * (64 * 64 * 4))
+      end
+      output.string[/\ePq.*?\e\\/m].tap { backend.close }
+    end
+
+    expect(draw.call([2, 4], [5, 8], [3, 4])).to eq(draw.call([3, 4]))
+  end
+
   it "declares square pixels in Sixel output" do
     expect(Termvas::Encoders::Sixel.encode("\0".b * 24, 3, 2)).to start_with("\ePq\"1;1;3;2#0;2;")
   end
@@ -819,35 +913,6 @@ RSpec.describe Termvas do
     expect([draw.call, draw.call]).to eq([1, 0])
   ensure
     backend&.close
-  end
-
-  it "encodes only the Sixel bands that changed since the previous frame" do
-    first = Array.new(18) { |y| [y * 10, 0, 0, 255] * 4 }
-    second = first.dup.tap { |rows| rows[7] = [0, 0, 255, 255] * 4 }
-    first, second = [first, second].map { |rows| rows.flatten.pack("C*") }
-    bands = {}
-    Termvas::Encoders::Sixel.encode(first, 4, 18, bands: bands)
-    expected = Termvas::Encoders::Sixel.encode(second, 4, 18)
-
-    expect(Termvas::Encoders::Sixel).to receive(:encode_band).once.and_call_original
-    expect(Termvas::Encoders::Sixel.encode(second, 4, 18, bands: bands)).to eq(expected)
-  end
-
-  it "draws the same Sixel frame after the terminal size changed" do
-    input = Struct.new(:winsize).new([2, 4])
-    draw = lambda do |*sizes|
-      output = StringIO.new
-      backend = Termvas::Backend.new(64, 64, protocol: :sixel, max_fps: nil, output: output, input: input, alt_screen: false)
-      sizes.each do |size|
-        input.winsize = size
-        output.truncate(0)
-        output.rewind
-        backend.set_pixels("\xFF".b * (64 * 64 * 4))
-      end
-      output.string[/\ePq.*?\e\\/m].tap { backend.close }
-    end
-
-    expect(draw.call([2, 4], [5, 8], [3, 4])).to eq(draw.call([3, 4]))
   end
 
   it "enables and restores SGR mouse tracking for TTY input" do

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Report mouse positions in pixels instead of whole cells with Kitty, iTerm2, and Sixel output, in terminals that support mode 1016. A line drawn with the mouse is smooth there.
 - Reuse the unchanged parts of the previous Sixel frame. In a 640x360 side-scroller, a frame takes a third of the CPU time while the level scrolls and a fifth while only a sprite moves.
 - Send less data with the image protocols. A Sixel frame defines only the colors that it uses, which saves up to 4 KB per frame. Over SSH, Kitty frames are compressed more, which made most test animations 22% to 67% smaller.
 - Stop scaling a still image again each time the program passes it, and skip the work for frames that `max_fps` drops. A 60 fps `Window#run` loop that draws a moving 1280x720 framebuffer takes about half the CPU time.

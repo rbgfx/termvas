@@ -49,7 +49,7 @@ module Termvas
       raise ArgumentError, "max_fps must be positive and finite" if @max_fps && (!@max_fps.positive? || !@max_fps.finite?)
       raise ArgumentError, "background must be [red, green, blue] from 0 to 255" unless background.is_a?(Array) && background.length == 3 && background.all? { |channel| channel.is_a?(Integer) && channel.between?(0, 255) }
       @background = background.dup.freeze
-      @terminal = Terminal.new(input: input, output: output, alt_screen: alt_screen, tmux: tmux, key_releases: true)
+      @terminal = Terminal.new(input: input, output: output, alt_screen: alt_screen, tmux: tmux, key_releases: true, mouse_pixels: @protocol != :blocks)
       @alt_screen = alt_screen
       @inline = inline
       @smooth = smooth
@@ -89,7 +89,7 @@ module Termvas
     def poll_events
       return [] unless @input.respond_to?(:read_nonblock)
       suspend_if_requested
-      @terminal.query_key_releases
+      @terminal.query_support
       resize = if @terminal.resized?
         @previous = nil
         @clear = true
@@ -98,6 +98,7 @@ module Termvas
       end
       bytes = @input.read_nonblock(4096, exception: false)
       events = release_keys(parse_input(bytes))
+      @terminal.enable_mouse_pixels if @parser.pixel_mode?
       events = map_mouse_events(events)
       events.unshift(resize) if resize
       close if events.any? { |event| event[:key] == :close }
@@ -128,8 +129,8 @@ module Termvas
       source_size = [width, height]
       target_size = @fit == :contain ? display_size(width, height) : source_size
       if @previous_size && @previous_size != target_size
-        @previous = nil
         @sixel_bands.clear
+        @previous = nil
         @clear = true
       end
       # Comparing the source first saves scaling a still image again for every frame of the program.
@@ -179,9 +180,9 @@ module Termvas
     def parse_input(bytes)
       now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       if @suspended
-        # The shell received the releases of the keys that were down.
+        # The shell received the releases of the keys that were down, and mouse positions are in cells again.
         @suspended = false
-        return @parser.feed("\e[O\e[I#{bytes if bytes.is_a?(String)}")
+        return @parser.feed("\e[O\e[I\e[?1016;0$y#{bytes if bytes.is_a?(String)}")
       end
       if bytes.is_a?(String)
         @last_input_at = now
@@ -226,9 +227,12 @@ module Termvas
       events.filter_map do |event|
         next event unless event.key?(:x) && event.key?(:y)
 
-        x = event[:x] * cell_width.to_f * @source_size[0] / @previous_size[0]
-        y = event[:y] * cell_height.to_f * @source_size[1] / @previous_size[1]
-        next if (x >= @source_size[0] || y >= @source_size[1]) && event[:type] != :mouse_release
+        # The image protocols draw one pixel of the frame on one pixel of the terminal.
+        column_width, row_height = event.delete(:pixels) ? [1, 1] : [cell_width, cell_height]
+        x = event[:x] * column_width.to_f * @source_size[0] / @previous_size[0]
+        y = event[:y] * row_height.to_f * @source_size[1] / @previous_size[1]
+        inside = x >= 0 && y >= 0 && x < @source_size[0] && y < @source_size[1]
+        next unless inside || event[:type] == :mouse_release
 
         event.merge(x: x, y: y)
       end

@@ -8,10 +8,11 @@ module Termvas
   end
 
   class Terminal
-    def initialize: (?input: untyped, ?output: untyped, ?alt_screen: bool, ?tmux: bool, ?env: Hash[String, String], ?key_releases: bool) -> void
+    def initialize: (?input: untyped, ?output: untyped, ?alt_screen: bool, ?tmux: bool, ?env: Hash[String, String], ?key_releases: bool, ?mouse_pixels: bool) -> void
     def size: () -> [Integer, Integer]
     def cell_size: () -> [Integer, Integer]
-    def query_key_releases: () -> void
+    def query_support: () -> void
+    def enable_mouse_pixels: () -> void
   end
 
   class InputParser
@@ -20,5 +21,6 @@ module Termvas
     def flush: () -> Array[Hash[Symbol, untyped]]
     def escape_pending?: () -> bool
     def held?: (Symbol key) -> bool
+    def pixel_mode?: () -> bool
   end
 end

@@ -27,6 +27,11 @@ one logical wheel step per terminal event. Mouse buttons are 0 (left), 1
 also have a `button_name` of `:left`, `:middle`, or `:right`, which is `nil` for
 extra buttons. RBGL's `Window#mouse_down?` uses these names.
 
+With an image protocol, the RBGL backend turns on mouse positions in pixels (mode
+1016) when the terminal reports that it has them. `InputParser` marks events in
+that mode with `pixels: true`, because their `x` and `y` are pixels and not cells.
+The backend maps both to the framebuffer and removes the mark.
+
 `key_release` events have the `key` of the press that they end, and no `char`.
 `InputParser` emits them only for terminals that report releases through the
 Kitty keyboard protocol, which `Termvas::Terminal.new(key_releases: true)` asks

@@ -35,7 +35,7 @@ gem "termvas"
 
 # For Termvas::Backend and the `termvas view` / `play` commands:
 gem "rbgl"
-gem "tessel", ">= 0.2.0"
+gem "tessel", ">= 0.3.0"
 ~~~
 
 Then run:
@@ -156,6 +156,10 @@ Other terminals only repeat the last key that is down. There, Termvas releases a
 key 0.15 seconds after its last repeat. Movement therefore pauses between the
 first press and the first repeat, and holding two keys at once does not work. For
 a game that has to work everywhere, also accept the mouse.
+
+With half blocks, the mouse position moves in steps of a character cell. With
+Kitty, iTerm2, and Sixel output, Termvas asks the terminal for positions in
+pixels (mode 1016) and uses cells when the terminal does not have them.
 
 ## Terminal notes
 
