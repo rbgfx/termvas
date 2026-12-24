@@ -306,6 +306,66 @@ RSpec.describe Termvas do
     allow(Process).to receive(:clock_gettime).and_return(time)
   end
 
+  describe "pasted text" do
+    it "arrives as one event, however its bytes are split" do
+      bytes = "a\e[200~two\r\nlin\xC3\xA9s\r\e[A\x03\e[201~b".b
+      events = [{ type: :paste, text: "two\nlin\u00E9s\n\e[A\x03" }]
+
+      [1, 2, 7, bytes.bytesize].each do |size|
+        parser = Termvas::InputParser.new
+        parsed = bytes.scan(/.{1,#{size}}/mn).flat_map { |part| parser.feed(part) }
+        expect(parsed.map { |event| event[:key] }).to eq([:a, nil, :b])
+        expect(parsed[1, 1]).to eq(events)
+      end
+      expect(Termvas::InputParser.new.feed("\e[200~\xFF\e[201~\e[200~\e[201~\e[201~")).to eq([{ type: :paste, text: "\uFFFD" }])
+    end
+
+    it "reaches the program as the shortcut of the clipboard" do
+      backend, input = backend_with_input
+      input << "\e[200~quit\rnow\e[201~"
+
+      expect(backend.poll_events).to eq([{ type: :key_press, key: :v, char: "quit\nnow", modifiers: [:control] }])
+      expect(backend.clipboard_text).to eq("quit\nnow")
+    end
+
+    it "types a single character" do
+      backend, input = backend_with_input
+      input << "\e[200~x\e[201~"
+
+      expect(backend.poll_events).to eq([{ type: :key_press, key: :x, char: "x" }])
+    end
+
+    it "does not hide later input when its end is lost" do
+      backend, input = backend_with_input
+      input << "\e[200~lost"
+      expect(backend.poll_events).to eq([])
+      now(0.5)
+      expect(backend.poll_events).to eq([])
+      now(1.1)
+      expect(backend.poll_events.map { |event| event[:char] }).to eq(["lost"])
+      input << "\x03"
+      expect(backend.poll_events.map { |event| event[:key] }).to eq([:close])
+    end
+
+    it "is marked by the terminal while the program runs" do
+      PTY.open do |_master, slave|
+        output = StringIO.new
+        Termvas::Terminal.new(input: slave, output: output, pastes: true).open.close
+        expect(output.string.scan(/\e\[\?2004[hl]/)).to eq(["\e[?2004h", "\e[?2004l"])
+      end
+    end
+
+    it "is shared with the terminal when the program copies" do
+      output = StringIO.new
+      backend = Termvas::Backend.new(4, 4, protocol: :blocks, output: output, input: StringIO.new, alt_screen: false)
+      expect(backend.clipboard_text).to be_nil
+      backend.clipboard_text = "é\n"
+
+      expect(output.string).to end_with("\e]52;c;w6kK\a")
+      expect(backend.clipboard_text).to eq("é\n")
+    end
+  end
+
   it "asks for key releases on the alternate screen and stops before leaving it" do
     PTY.open do |_master, slave|
       output = StringIO.new

@@ -350,13 +350,16 @@ module Termvas
     # Positions in pixels can be negative while a button is held outside the window.
     MOUSE = /\A\e\[<(\d+);(-?\d+);(-?\d+)([Mm])/
     MOUSE_START = /\A\e\[<[\d;-]*\z/
-    private_constant :BUTTON_NAMES, :FOCUS_EVENTS, :KEYPAD_KEYS, :PRIVATE_CODES, :MOUSE, :MOUSE_START
+    PASTE_START = "\e[200~".b.freeze
+    PASTE_END = "\e[201~".b.freeze
+    private_constant :BUTTON_NAMES, :FOCUS_EVENTS, :KEYPAD_KEYS, :PRIVATE_CODES, :MOUSE, :MOUSE_START, :PASTE_START, :PASTE_END
 
     def initialize
       @buffer = "".b
       @held = {}
       @reports_releases = false
       @pixel_mode = nil
+      @paste = nil
     end
 
     # Whether the terminal answered that it can report mouse positions in pixels.
@@ -373,6 +376,10 @@ module Termvas
       @buffer << bytes.b
       events = []
       loop do
+        if @paste
+          break unless take_paste
+          events.concat(paste_events)
+        end
         mouse = @buffer.match(MOUSE)
         break if @buffer.match?(MOUSE_START)
         if !mouse && @buffer.start_with?("\e[")
@@ -381,6 +388,11 @@ module Termvas
             prefix = @buffer[/\A\e\[[0-?]*[ -\/]*/]
             break if prefix.bytesize == @buffer.bytesize
             @buffer = @buffer.byteslice(prefix.bytesize..).to_s.b
+            next
+          end
+          if [PASTE_START, PASTE_END].include?(sequence[0])
+            @paste = "".b if sequence[0] == PASTE_START
+            @buffer = @buffer.byteslice(sequence[0].bytesize..).to_s.b
             next
           end
           unless sequence[0].match?(/\A\e\[[0-9;:]*[A-Za-z~]\z/)
@@ -435,17 +447,44 @@ module Termvas
       events
     end
 
+    # Ends a paste or an Escape key whose remaining bytes did not arrive.
     def flush
+      if @paste
+        @paste << @buffer
+        @buffer = "".b
+        return paste_events
+      end
       return [] if @buffer.empty?
       @buffer = "".b
       [{ type: :key_press, key: :escape }]
     end
 
     def escape_pending?
-      @buffer == "\e"
+      @paste.nil? && @buffer == "\e"
+    end
+
+    # Whether the end of a paste has not arrived yet.
+    def paste_pending?
+      !@paste.nil?
     end
 
     private
+
+    # Moves pasted bytes out of the buffer and returns whether the paste is complete.
+    def take_paste
+      finish = @buffer.index(PASTE_END)
+      # The last bytes can be the start of the end marker.
+      length = finish || [@buffer.bytesize - PASTE_END.bytesize + 1, 0].max
+      @paste << @buffer.byteslice(0, length)
+      @buffer = @buffer.byteslice((finish ? length + PASTE_END.bytesize : length)..).b
+      !finish.nil?
+    end
+
+    def paste_events
+      text = @paste.force_encoding(Encoding::UTF_8).scrub.gsub(/\r\n?/, "\n")
+      @paste = nil
+      text.empty? ? [] : [{ type: :paste, text: text }]
+    end
 
     # The parameters are "code:shifted code;modifiers:action;text". Only the Kitty keyboard protocol sends the parts after a colon and the text.
     def control_sequence_events(parameters, final)
@@ -605,14 +644,15 @@ module Termvas
     private_constant :KEY_REPORTS
 
     # `key_releases` asks the terminal for the Kitty keyboard protocol and focus events, which InputParser reads. Other terminals ignore the request.
-    # `mouse_pixels` lets query_support ask for mouse positions in pixels.
-    def initialize(input: $stdin, output: $stdout, alt_screen: true, tmux: false, env: ENV, key_releases: false, mouse_pixels: false)
+    # `mouse_pixels` lets query_support ask for mouse positions in pixels. `pastes` asks the terminal to mark pasted text.
+    def initialize(input: $stdin, output: $stdout, alt_screen: true, tmux: false, env: ENV, key_releases: false, mouse_pixels: false, pastes: false)
       @input = input
       @output = output
       @alt_screen = alt_screen
       @env = env
       @key_releases = key_releases
       @mouse_pixels = mouse_pixels
+      @pastes = pastes
       @pixel_mode = false
       @queried = false
       @closed = false
@@ -710,12 +750,14 @@ module Termvas
       @output.write("\e[?1049h") if @alt_screen
       # Each screen has its own keyboard mode, so this follows the switch to the alternate screen.
       @output.write("\e[>#{KEY_REPORTS}u\e[?1004h") if @key_releases && @mouse_tracking
+      @output.write("\e[?2004h") if @pastes && @mouse_tracking
       @output.write("\e[?25l")
       @output.flush
     end
 
     # A signal can end the program in the middle of a frame, which leaves the colors of a cell active.
     def leave
+      @output.write("\e[?2004l") if @pastes && @mouse_tracking
       @output.write("\e[?1004l\e[<u") if @key_releases && @mouse_tracking
       @output.write("\e[0m\e[?25h")
       @output.write("\e[?1016l") if @pixel_mode

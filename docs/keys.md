@@ -45,5 +45,17 @@ as Shift alone. Ctrl-H, Ctrl-I, Ctrl-J, and Ctrl-M become `:h`, `:i`, `:j`, and
 `:m` with `:control`, because the protocol distinguishes them from Backspace, Tab,
 and Enter.
 
+`InputParser` emits text between the marks of a bracketed paste as one
+`{ type: :paste, text: "..." }` event with `\n` line ends. Pasted control
+characters are text, so Ctrl-C and Enter in a paste do nothing.
+`Termvas::Terminal.new(pastes: true)` asks the terminal for the marks. `flush`
+ends a paste whose end mark is missing, and `paste_pending?` tells whether the
+parser waits for it.
+
+The RBGL backend turns the event into what the other RBGL backends report: the
+key press of the paste shortcut, `:v` with `:control`, after which the program
+reads `Window#clipboard_text`. `char` holds the whole text. One pasted character
+is a normal key press. The backend asks for the marks when RBGL is 1.1.0 or newer.
+
 `focus` and `blur` events report that the terminal window gained or lost the
 keyboard. After `blur`, all keys count as released.

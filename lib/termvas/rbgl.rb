@@ -31,8 +31,10 @@ module Termvas
     ESCAPE_DELAY = 0.05
     # Longer than the time between two repeats of a held key, which is 0.09 seconds by default on macOS and shorter on Linux and Windows.
     RELEASE_DELAY = 0.15
+    # A paste that stops for this long lost its end, which would otherwise hide all later input.
+    PASTE_DELAY = 1.0
     HOME = "\e[H"
-    private_constant :ESCAPE_DELAY, :RELEASE_DELAY, :HOME
+    private_constant :ESCAPE_DELAY, :RELEASE_DELAY, :PASTE_DELAY, :HOME
 
     attr_reader :width, :height, :protocol
 
@@ -49,7 +51,7 @@ module Termvas
       raise ArgumentError, "max_fps must be positive and finite" if @max_fps && (!@max_fps.positive? || !@max_fps.finite?)
       raise ArgumentError, "background must be [red, green, blue] from 0 to 255" unless background.is_a?(Array) && background.length == 3 && background.all? { |channel| channel.is_a?(Integer) && channel.between?(0, 255) }
       @background = background.dup.freeze
-      @terminal = Terminal.new(input: input, output: output, alt_screen: alt_screen, tmux: tmux, key_releases: true, mouse_pixels: @protocol != :blocks)
+      @terminal = Terminal.new(input: input, output: output, alt_screen: alt_screen, tmux: tmux, key_releases: true, mouse_pixels: @protocol != :blocks, pastes: RBGL::GUI::Window.method_defined?(:clipboard_text))
       @alt_screen = alt_screen
       @inline = inline
       @smooth = smooth
@@ -66,6 +68,7 @@ module Termvas
       @last_input_at = nil
       @pressed_at = {}
       @suspended = false
+      @clipboard_text = nil
       open
     end
 
@@ -97,7 +100,7 @@ module Termvas
         { type: :resize, width: @width, height: @height, columns: columns, rows: rows }
       end
       bytes = @input.read_nonblock(4096, exception: false)
-      events = release_keys(parse_input(bytes))
+      events = release_keys(parse_input(bytes).flat_map { |event| event[:type] == :paste ? paste(event[:text]) : [event] })
       @terminal.enable_mouse_pixels if @parser.pixel_mode?
       events = map_mouse_events(events)
       events.unshift(resize) if resize
@@ -105,6 +108,19 @@ module Termvas
       events.map { |event| Event.new(event) }
     rescue IOError, Errno::EIO
       []
+    end
+
+    def clipboard_available?
+      true
+    end
+
+    # A terminal does not let programs read its clipboard, so this is the text that was last pasted or copied here.
+    attr_reader :clipboard_text
+
+    def clipboard_text=(text)
+      @clipboard_text = String(text).dup.freeze
+      # Terminals without OSC 52 ignore this, and then the text stays inside the program.
+      @terminal.write("\e]52;c;#{[@clipboard_text].pack("m0")}\a") unless @inline || @closed
     end
 
     def should_close?
@@ -182,14 +198,25 @@ module Termvas
       if @suspended
         # The shell received the releases of the keys that were down, and mouse positions are in cells again.
         @suspended = false
-        return @parser.feed("\e[O\e[I\e[?1016;0$y#{bytes if bytes.is_a?(String)}")
+        interrupted = @parser.paste_pending? ? @parser.flush : []
+        return interrupted + @parser.feed("\e[O\e[I\e[?1016;0$y#{bytes if bytes.is_a?(String)}")
       end
       if bytes.is_a?(String)
         @last_input_at = now
         return @parser.feed(bytes)
       end
 
-      @parser.escape_pending? && now - @last_input_at >= ESCAPE_DELAY ? @parser.flush : []
+      pause = now - @last_input_at if @last_input_at
+      (@parser.escape_pending? && pause >= ESCAPE_DELAY) || (@parser.paste_pending? && pause >= PASTE_DELAY) ? @parser.flush : []
+    end
+
+    # The other RBGL backends report a paste as the key press of its shortcut, and the program then reads the clipboard.
+    # `char` holds the text for programs that collect characters. One pasted character is the same as a typed one.
+    def paste(text)
+      return @parser.feed(text) if text.length == 1 && text.match?(/[[:print:]]/)
+
+      @clipboard_text = text.freeze
+      [{ type: :key_press, key: :v, char: @clipboard_text, modifiers: [:control] }]
     end
 
     # Most terminals repeat a held key but do not report its release, so a key that stops repeating counts as released.

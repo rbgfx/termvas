@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+- Deliver pasted text as one press of Ctrl-V instead of a key press for each character, where a line break worked like Enter and a pasted `q` could quit the program. `Window#clipboard_text` returns the text, as with the other RBGL backends, and `char` of the event holds it for programs that collect characters. This needs RBGL 1.1.0.
+- Copy to the clipboard of the terminal with `Window#clipboard_text=`, in terminals that accept OSC 52.
+- Add `pastes:` to `Termvas::Terminal`. `Termvas::InputParser` returns text between the marks of a bracketed paste as one `:paste` event.
+
 ## [0.4.0] - 2026-12-24
 
 - Report mouse positions in pixels instead of whole cells with Kitty, iTerm2, and Sixel output, in terminals that support mode 1016. A line drawn with the mouse is smooth there.

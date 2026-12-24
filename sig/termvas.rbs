@@ -8,7 +8,7 @@ module Termvas
   end
 
   class Terminal
-    def initialize: (?input: untyped, ?output: untyped, ?alt_screen: bool, ?tmux: bool, ?env: Hash[String, String], ?key_releases: bool, ?mouse_pixels: bool) -> void
+    def initialize: (?input: untyped, ?output: untyped, ?alt_screen: bool, ?tmux: bool, ?env: Hash[String, String], ?key_releases: bool, ?mouse_pixels: bool, ?pastes: bool) -> void
     def size: () -> [Integer, Integer]
     def cell_size: () -> [Integer, Integer]
     def query_support: () -> void
@@ -20,6 +20,7 @@ module Termvas
     def feed: (String bytes) -> Array[Hash[Symbol, untyped]]
     def flush: () -> Array[Hash[Symbol, untyped]]
     def escape_pending?: () -> bool
+    def paste_pending?: () -> bool
     def held?: (Symbol key) -> bool
     def pixel_mode?: () -> bool
   end

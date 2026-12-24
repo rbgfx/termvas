@@ -161,6 +161,26 @@ With half blocks, the mouse position moves in steps of a character cell. With
 Kitty, iTerm2, and Sixel output, Termvas asks the terminal for positions in
 pixels (mode 1016) and uses cells when the terminal does not have them.
 
+### Paste and copy
+
+Text that the user pastes arrives as one press of Ctrl-V, as in a window of the
+other RBGL backends, and not as a key press for each character. Pasting several
+lines or the letter <code>q</code> therefore does not press Enter or quit the program. Read
+the text with <code>clipboard_text</code>:
+
+~~~ruby
+window.on(:key_press) do |event|
+  note << window.clipboard_text if event[:key] == :v && event[:modifiers]&.include?(:control)
+end
+~~~
+
+A terminal does not let programs read its clipboard, so
+<code>clipboard_text</code> is the text that was last pasted or copied in the
+program. <code>window.clipboard_text = "text"</code> also copies to the clipboard
+of the terminal when it accepts OSC 52. Text fields of
+[Twiddle](https://github.com/rbgfx/twiddle) use both without further code. This
+needs RBGL 1.1.0 or newer.
+
 ## Terminal notes
 
 <code>fit: :contain</code> is the default and reduces oversized frames to the
