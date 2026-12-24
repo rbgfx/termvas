@@ -230,12 +230,14 @@ module Termvas
     module Kitty
       # Level 3 deflates a frame about four times faster than the default level for a third more bytes.
       COMPRESSION_LEVEL = 3
-      private_constant :COMPRESSION_LEVEL
+      # Over SSH, sending the extra bytes takes longer than compressing them.
+      REMOTE_COMPRESSION_LEVEL = 6
+      private_constant :COMPRESSION_LEVEL, :REMOTE_COMPRESSION_LEVEL
 
       module_function
 
-      def encode(bytes, width, height, id: 1, compress: true)
-        payload = compress ? Zlib::Deflate.deflate(bytes, COMPRESSION_LEVEL) : bytes
+      def encode(bytes, width, height, id: 1, compress: true, remote: Detector.remote?)
+        payload = compress ? Zlib::Deflate.deflate(bytes, remote ? REMOTE_COMPRESSION_LEVEL : COMPRESSION_LEVEL) : bytes
         encoded = [payload].pack("m0")
         chunks = encoded.scan(/.{1,4096}/m)
         chunks.each_with_index.map do |chunk, index|
@@ -279,15 +281,18 @@ module Termvas
           end
           bytes.unpack("N*").map { |pixel| nearest[pixel] }.pack("C*")
         end
-        output = +"\ePq\"1;1;#{width};#{height}"
-        palette.each_with_index { |(r, g, b), index| output << "##{index};2;#{r * 100 / 255};#{g * 100 / 255};#{b * 100 / 255}" }
+        pixels = +""
+        used = {}
         (0...height).step(6) do |band|
           sixel_rows(indices, width, band).each do |index, row|
-            output << "##{index}" << row.gsub(/(.)\1{3,}/) { "!#{$&.length}#{$1}" } << "$"
+            used[index] = true
+            pixels << "##{index}" << row.gsub(/(.)\1{3,}/) { "!#{$&.length}#{$1}" } << "$"
           end
-          output << "-" if band + 6 < height
+          pixels << "-" if band + 6 < height
         end
-        output << "\e\\"
+        output = +"\ePq\"1;1;#{width};#{height}"
+        palette.each_with_index { |(r, g, b), index| output << "##{index};2;#{r * 100 / 255};#{g * 100 / 255};#{b * 100 / 255}" if used[index] }
+        output << pixels << "\e\\"
       end
 
       def sixel_rows(indices, width, band)
@@ -556,6 +561,10 @@ module Termvas
       return :kitty if env["TERM"] == "xterm-kitty" || env["KITTY_WINDOW_ID"] || %w[WezTerm ghostty].include?(env["TERM_PROGRAM"])
       return :iterm2 if env["TERM_PROGRAM"] == "iTerm.app"
       :blocks
+    end
+
+    def self.remote?(env = ENV)
+      env.key?("SSH_CONNECTION")
     end
 
     # GNU screen before version 5 and Terminal before macOS 26 misread 24-bit colors.

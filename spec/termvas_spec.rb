@@ -734,6 +734,28 @@ RSpec.describe Termvas do
     expect(rest.uniq).to eq(["q=2,m=1", "q=2,m=0"])
   end
 
+  it "compresses Kitty frames more over SSH" do
+    disc = Array.new(64) { |y| Array.new(64) { |x| [y * 3, (x - 32)**2 + (y - 32)**2 < 400 ? 200 : 40, 90, 255] } }
+    bytes = disc.flatten.pack("C*")
+    local, remote = [false, true].map do |over_ssh|
+      Termvas::Encoders::Kitty.encode(bytes, 64, 64, remote: over_ssh).scan(/;([^\e]*)\e/).join.unpack1("m0")
+    end
+
+    expect(Zlib::Inflate.inflate(remote)).to eq(bytes)
+    expect(remote.bytesize).to be < local.bytesize
+    expect(Termvas::Detector.remote?("SSH_CONNECTION" => "192.0.2.1 50000 192.0.2.2 22")).to be(true)
+    expect(Termvas::Detector.remote?({})).to be(false)
+  end
+
+  it "defines only the colors that a Sixel frame uses" do
+    colors = [[255, 0, 0, 255], [0, 0, 255, 255]]
+    output = Termvas::Encoders::Sixel.encode(colors.flatten.pack("C*"), 2, 1)
+    defined = output.scan(/#(\d+);2;(\d+;\d+;\d+)/).to_h
+
+    expect(defined.values).to contain_exactly("100;0;0", "0;0;100")
+    expect(output.scan(/#(\d+)[^;\d]/).flatten).to match_array(defined.keys)
+  end
+
   it "declares square pixels in Sixel output" do
     expect(Termvas::Encoders::Sixel.encode("\0".b * 24, 3, 2)).to start_with("\ePq\"1;1;3;2#0;2;")
   end

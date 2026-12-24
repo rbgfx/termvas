@@ -206,6 +206,11 @@ termvas play frames/*.png --protocol blocks --fps 5
 For the Ruby backend, set <code>protocol: :blocks</code> and a lower
 <code>max_fps</code> value.
 
+Half blocks send only the cells that changed, so they need the least data when
+little moves. When the whole picture changes, Sixel can need less, because it
+uses fewer colors. Kitty frames are compressed more when
+<code>SSH_CONNECTION</code> is set.
+
 ## Development
 
 ~~~sh
