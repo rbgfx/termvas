@@ -1,7 +1,9 @@
 # Terminal input
 
 `Termvas::InputParser` emits `key_press` events. Characters include a `char`,
-which holds one UTF-8 character. Ctrl-C emits `key: :close`. CSI and SS3 arrows,
+which holds one UTF-8 character. The `key` of a character is that character, so
+the space bar is `:" "`, while the other RBGL backends report `:space`. Ctrl-C
+emits `key: :close`. CSI and SS3 arrows,
 Home/End, Insert, Delete, Page Up/Down, F1-F12, and SGR mouse events are
 supported.
 

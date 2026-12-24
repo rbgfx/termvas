@@ -139,7 +139,12 @@ window.close
 <code>key_down?</code>, <code>mouse_down?</code>, and
 <code>mouse_position</code> need an RBGL newer than 1.0.2. Ctrl-C closes the
 window. The space bar is <code>:" "</code>, and letters keep their case, such as
-<code>:a</code> and <code>:A</code>.
+<code>:a</code> and <code>:A</code>. The other RBGL backends name the space bar
+<code>:space</code>, so a program that runs in both checks both names:
+
+~~~ruby
+jump = window.key_down?(:space) || window.key_down?(:" ")
+~~~
 
 Terminals with the
 [Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/),
