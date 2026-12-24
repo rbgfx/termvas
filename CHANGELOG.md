@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.4.0] - 2026-12-24
 
 - Report mouse positions in pixels instead of whole cells with Kitty, iTerm2, and Sixel output, in terminals that support mode 1016. A line drawn with the mouse is smooth there.
 - Reuse the unchanged parts of the previous Sixel frame. In a 640x360 side-scroller, a frame takes a third of the CPU time while the level scrolls and a fifth while only a sprite moves.
