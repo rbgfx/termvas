@@ -262,7 +262,8 @@ module Termvas
     module Sixel
       module_function
 
-      def encode(bytes, width, height, palette: nil, quantize: :fixed, background: BLACK)
+      # `bands` keeps the encoded bands of the previous frame, which has to have the same width, palette, and background.
+      def encode(bytes, width, height, palette: nil, quantize: :fixed, background: BLACK, bands: {})
         quantize = quantize.to_sym
         raise ArgumentError, "unsupported Sixel quantizer: #{quantize}" unless %i[fixed median_cut].include?(quantize)
         if quantize == :median_cut
@@ -273,33 +274,39 @@ module Termvas
         end
         fixed_palette = palette.nil?
         palette ||= default_palette
-        indices = quantized || begin
-          nearest = Hash.new do |cache, pixel|
-            opaque = Encoders.composite(pixel, background)
-            rgb = [opaque >> 24, (opaque >> 16) & 255, (opaque >> 8) & 255]
-            cache[pixel] = fixed_palette ? fixed_index(rgb, palette) : palette.each_index.min_by { |index| distance(rgb, palette[index]) }
-          end
-          bytes.unpack("N*").map { |pixel| nearest[pixel] }.pack("C*")
+        nearest = Hash.new do |cache, pixel|
+          opaque = Encoders.composite(pixel, background)
+          rgb = [opaque >> 24, (opaque >> 16) & 255, (opaque >> 8) & 255]
+          cache[pixel] = fixed_palette ? fixed_index(rgb, palette) : palette.each_index.min_by { |index| distance(rgb, palette[index]) }
         end
-        pixels = +""
+        source, stride = quantized ? [quantized, width] : [bytes, width * 4]
         used = {}
-        (0...height).step(6) do |band|
-          sixel_rows(indices, width, band).each do |index, row|
-            used[index] = true
-            pixels << "##{index}" << row.gsub(/(.)\1{3,}/) { "!#{$&.length}#{$1}" } << "$"
-          end
-          pixels << "-" if band + 6 < height
-        end
+        encoded = {}
+        pixels = (0...height).step(6).map do |top|
+          band = source.byteslice(top * stride, stride * 6)
+          colors, sixels = encoded[band] ||= bands[band] ||
+            encode_band(quantized ? band : band.unpack("N*").map { |pixel| nearest[pixel] }.pack("C*"), width)
+          colors.each { |index| used[index] = true }
+          sixels
+        end.join("-")
+        bands.replace(encoded)
         output = +"\ePq\"1;1;#{width};#{height}"
         palette.each_with_index { |(r, g, b), index| output << "##{index};2;#{r * 100 / 255};#{g * 100 / 255};#{b * 100 / 255}" if used[index] }
         output << pixels << "\e\\"
       end
 
-      def sixel_rows(indices, width, band)
+      # Returns the colors of six rows of pixels and their Sixel data.
+      def encode_band(indices, width)
+        rows = sixel_rows(indices, width)
+        [rows.keys, rows.map { |index, row| "##{index}#{row.gsub(/(.)\1{3,}/) { "!#{$&.length}#{$1}" }}$" }.join]
+      end
+      private_class_method :encode_band
+
+      def sixel_rows(indices, width)
         rows = Hash.new { |colors, index| colors[index] = "?" * width }
         6.times do |offset|
           bit = 1 << offset
-          (indices.byteslice((band + offset) * width, width) || "").each_byte.with_index do |index, x|
+          (indices.byteslice(offset * width, width) || "").each_byte.with_index do |index, x|
             row = rows[index]
             row.setbyte(x, row.getbyte(x) + bit)
           end

@@ -821,6 +821,35 @@ RSpec.describe Termvas do
     backend&.close
   end
 
+  it "encodes only the Sixel bands that changed since the previous frame" do
+    first = Array.new(18) { |y| [y * 10, 0, 0, 255] * 4 }
+    second = first.dup.tap { |rows| rows[7] = [0, 0, 255, 255] * 4 }
+    first, second = [first, second].map { |rows| rows.flatten.pack("C*") }
+    bands = {}
+    Termvas::Encoders::Sixel.encode(first, 4, 18, bands: bands)
+    expected = Termvas::Encoders::Sixel.encode(second, 4, 18)
+
+    expect(Termvas::Encoders::Sixel).to receive(:encode_band).once.and_call_original
+    expect(Termvas::Encoders::Sixel.encode(second, 4, 18, bands: bands)).to eq(expected)
+  end
+
+  it "draws the same Sixel frame after the terminal size changed" do
+    input = Struct.new(:winsize).new([2, 4])
+    draw = lambda do |*sizes|
+      output = StringIO.new
+      backend = Termvas::Backend.new(64, 64, protocol: :sixel, max_fps: nil, output: output, input: input, alt_screen: false)
+      sizes.each do |size|
+        input.winsize = size
+        output.truncate(0)
+        output.rewind
+        backend.set_pixels("\xFF".b * (64 * 64 * 4))
+      end
+      output.string[/\ePq.*?\e\\/m].tap { backend.close }
+    end
+
+    expect(draw.call([2, 4], [5, 8], [3, 4])).to eq(draw.call([3, 4]))
+  end
+
   it "enables and restores SGR mouse tracking for TTY input" do
     input = StringIO.new
     raw = false

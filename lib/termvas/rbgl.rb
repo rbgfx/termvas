@@ -56,6 +56,7 @@ module Termvas
       # Kitty deletes an earlier image when a new one has the same identifier.
       @kitty_id = inline ? Random.rand(2..2_147_483_647) : 1
       @clear = false
+      @sixel_bands = {}
       @output = output
       @input = input
       @closed = false
@@ -128,6 +129,7 @@ module Termvas
       target_size = @fit == :contain ? display_size(width, height) : source_size
       if @previous_size && @previous_size != target_size
         @previous = nil
+        @sixel_bands.clear
         @clear = true
       end
       # Comparing the source first saves scaling a still image again for every frame of the program.
@@ -142,7 +144,7 @@ module Termvas
       when :iterm2
         require "tessel"
         Encoders::ITerm2.encode(Tessel::PNG.encode(Tessel::Image.from_rgba(width, height, bytes)), width: width, height: height)
-      when :sixel then "#{HOME}#{Encoders::Sixel.encode(bytes, width, height, quantize: @quantize, background: @background)}"
+      when :sixel then "#{HOME}#{Encoders::Sixel.encode(bytes, width, height, quantize: @quantize, background: @background, bands: @sixel_bands)}"
       else Encoders::Blocks.encode(bytes, width, height, previous: @previous, background: @background).delete_suffix("\r\n")
       end
       encoded = place_inline(encoded, height) if @inline
