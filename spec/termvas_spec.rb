@@ -513,6 +513,23 @@ RSpec.describe Termvas do
     Open3.capture3(env, Gem.ruby, *paths, File.expand_path("../exe/termvas", __dir__), *arguments, stdin_data: stdin_data, binmode: true)
   end
 
+  it "views a photo upright" do
+    skip "needs Tessel 0.4" unless Tessel::Image.method_defined?(:upright)
+
+    Dir.mktmpdir do |directory|
+      # A red and a blue pixel side by side, which the Exif data turns by 90 degrees.
+      png = Tessel::PNG.encode(Tessel::Image.from_rgba(2, 1, [255, 0, 0, 255, 0, 0, 255, 255].pack("C*")))
+      exif = "MM\0*".b + [8, 1, 0x112, 3, 1, 6, 0].pack("NnnnNnn")
+      chunk = [exif.bytesize].pack("N") + "eXIf" + exif + [Zlib.crc32("eXIf".b + exif)].pack("N")
+      path = File.join(directory, "photo.png")
+      File.binwrite(path, png.byteslice(0, 33) + chunk + png.byteslice(33..))
+
+      output, _, status = run_command("view", path)
+      expect(status).to be_success
+      expect(output.scan(/[34]8;2;[\d;]+m/).uniq.sort).to eq(["38;2;255;0;0m", "48;2;0;0;255m"])
+    end
+  end
+
   it "plays the frames of a GIF or APNG file for their own time" do
     Dir.mktmpdir do |directory|
       File.write(File.join(directory, "flipbook.rb"), <<~RUBY)

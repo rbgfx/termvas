@@ -75,6 +75,7 @@ termvas play animation.gif
 Press Ctrl-C to stop playback and Ctrl-Z to suspend it.
 
 GIF and APNG files play at their own speed unless you pass <code>--fps</code>.
+JPEG files need Tessel 0.5 or newer.
 Flipbook 0.4.1 and older read only GIF files and do not report their speed, so
 those play at 10 frames per second.
 

@@ -41,7 +41,13 @@ end
 
 # The first frame of an animation, or the image.
 def read_image(path)
-  File.binread(path, 4) == "GIF8" ? read_animation(path).first.first : Tessel.read(path)
+  File.binread(path, 4) == "GIF8" ? read_animation(path).first.first : read_photo(path)
+end
+
+# Phones store many photos sideways.
+def read_photo(path)
+  image = Tessel.read(path)
+  image.respond_to?(:upright) ? image.upright : image
 end
 
 command = ARGV.shift
@@ -79,7 +85,7 @@ elsif %w[view play].include?(command)
     end.parse!(ARGV)
     raise ArgumentError, "fps must be positive" if fps && !fps.positive?
     raise ArgumentError, "at least one image is required" if ARGV.empty?
-    files = ARGV.flat_map { |path| File.directory?(path) ? Dir[File.join(path, "*.png")].sort : path }
+    files = ARGV.flat_map { |path| File.directory?(path) ? Dir.glob("*.#{defined?(Tessel::JPEG) ? "{png,jpg,jpeg}" : "png"}", File::FNM_CASEFOLD, base: path).sort.map { |name| File.join(path, name) } : path }
     raise ArgumentError, "at least one image is required" if files.empty?
     background = Tessel::Color.pack(background).unpack("C3")
     show = lambda do |image|
@@ -106,7 +112,7 @@ elsif %w[view play].include?(command)
       clock = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }
       deadline = clock.call
       animations = Hash.new { |cache, path| cache[path] = animation?(path) && read_animation(path) }
-      frames = (repeat ? files.cycle : files.each).lazy.flat_map { |path| animations[path] || [[Tessel.read(path), nil]] }
+      frames = (repeat ? files.cycle : files.each).lazy.flat_map { |path| animations[path] || [[read_photo(path), nil]] }
       frames.each do |image, delay|
         show.call(image)
         deadline = [deadline + (fps ? 1 / fps : delay || 0.1), clock.call].max

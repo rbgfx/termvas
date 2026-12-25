@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Turn photos upright in `termvas view` and `play`. Photos from a phone lay on their side. JPEG files work too, also in a folder. Reading JPEG files needs Tessel 0.5 or newer.
+
 ## [0.6.0] - 2026-12-25
 
 - Limit the size of images with `termvas view icons/ --columns 30 --rows 8`, also for `play`, and with `max_columns:` and `max_rows:` in the RBGL backend.
