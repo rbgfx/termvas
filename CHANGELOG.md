@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.0] - 2026-12-25
 
 - Limit the size of images with `termvas view icons/ --columns 30 --rows 8`, also for `play`, and with `max_columns:` and `max_rows:` in the RBGL backend.
 
