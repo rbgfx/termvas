@@ -507,10 +507,10 @@ RSpec.describe Termvas do
     end
   end
 
-  def run_command(*arguments, load_path: [])
+  def run_command(*arguments, load_path: [], stdin_data: "")
     env = { "TERMVAS_PROTOCOL" => "blocks", "TERM_PROGRAM" => nil, "STY" => nil }
     paths = [File.expand_path("../lib", __dir__), *load_path].map { |path| "-I#{path}" }
-    Open3.capture3(env, Gem.ruby, *paths, File.expand_path("../exe/termvas", __dir__), *arguments, stdin_data: "")
+    Open3.capture3(env, Gem.ruby, *paths, File.expand_path("../exe/termvas", __dir__), *arguments, stdin_data: stdin_data, binmode: true)
   end
 
   it "plays the frames of a GIF or APNG file for their own time" do
@@ -557,6 +557,22 @@ RSpec.describe Termvas do
 
       expect(run_command("play", gif, "--fps", "100", load_path: [directory]).first.scan(/48;2;[\d;]+/)).to eq(["48;2;0;0;0", "48;2;90;0;0"])
       expect(run_command("play", apng, load_path: [directory])[1]).to eq("termvas: APNG files need a Flipbook newer than 0.4.1\n")
+    end
+  end
+
+  it "views several images with their names, a folder, and standard input" do
+    Dir.mktmpdir do |directory|
+      red, blue = { "a.png" => [200, 0, 0], "b.png" => [0, 0, 200] }.map do |name, color|
+        File.join(directory, name).tap { |path| Tessel::Image.new(1, 2, fill: [*color, 255]).write(path) }
+      end
+      shown = ->(output) { output.scan(%r{/\S+\.png$|48;2;[\d;]+}) }
+      both = [red, "48;2;200;0;0", blue, "48;2;0;0;200"]
+
+      expect(shown.call(run_command("view", red, blue).first)).to eq(both)
+      expect(shown.call(run_command("view", directory).first)).to eq(both)
+      expect(shown.call(run_command("view", red).first)).to eq(["48;2;200;0;0"])
+      expect(shown.call(run_command("view", "-", stdin_data: File.binread(blue)).first)).to eq(["48;2;0;0;200"])
+      expect(run_command("view", "-", stdin_data: "text")[1]).to start_with("termvas: ")
     end
   end
 

@@ -64,6 +64,8 @@ Inspect the current terminal and display an image:
 ~~~sh
 termvas doctor
 termvas view image.png
+termvas view before.png after.png
+curl -s https://example.com/image.png | termvas view -
 termvas play frames/*.png --fps 10
 termvas play frames/*.png --loop
 termvas play animation.gif

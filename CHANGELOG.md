@@ -8,6 +8,7 @@
 - Copy to the clipboard of the terminal with `Window#clipboard_text=`, in terminals that accept OSC 52.
 - Add `pastes:` to `Termvas::Terminal`. `Termvas::InputParser` returns text between the marks of a bracketed paste as one `:paste` event.
 - Print the version with `termvas --version`, and explain an empty folder in `termvas view`, which failed with a stack trace.
+- Show every image that `termvas view` receives, each below its name, and read an image from standard input with `termvas view -`. It showed only the first image.
 
 ## [0.4.0] - 2026-12-24
 
