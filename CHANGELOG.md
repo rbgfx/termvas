@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.7.0] - 2026-12-25
 
 - Turn photos upright in `termvas view` and `play`. Photos from a phone lay on their side. JPEG files work too, also in a folder. Reading JPEG files needs Tessel 0.5 or newer.
 
