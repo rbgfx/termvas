@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.0] - 2026-12-25
 
 - Deliver pasted text as one press of Ctrl-V instead of a key press for each character, where a line break worked like Enter and a pasted `q` could quit the program. `Window#clipboard_text` returns the text, as with the other RBGL backends, and `char` of the event holds it for programs that collect characters. This needs RBGL 1.1.0.
 - Add `enlarge:` to the RBGL backend, and `--enlarge` to `termvas view` and `play`, to draw small frames larger. A game with a 160x90 framebuffer was only 160 pixels wide in Kitty, iTerm2, and Sixel output.
