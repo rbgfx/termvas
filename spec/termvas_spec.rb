@@ -566,7 +566,7 @@ RSpec.describe Termvas do
       File.binwrite(path, Tessel::PNG.encode(Tessel::Image.new(1, 2, fill: [200, 0, 0, 0])))
 
       expect(run_command("view", path, "--background", "#ffcc00").first).to include("8;2;255;204;0m")
-      expect(run_command("view", path, "--background", "white")[1]).to start_with("termvas: color must be")
+      expect(run_command("view", path, "--background", "whitish")[1]).to start_with("termvas: color must be")
     end
   end
 
