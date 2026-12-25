@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Limit the size of images with `termvas view icons/ --columns 30 --rows 8`, also for `play`, and with `max_columns:` and `max_rows:` in the RBGL backend.
+
 ## [0.5.0] - 2026-12-25
 
 - Deliver pasted text as one press of Ctrl-V instead of a key press for each character, where a line break worked like Enter and a pasted `q` could quit the program. `Window#clipboard_text` returns the text, as with the other RBGL backends, and `char` of the event holds it for programs that collect characters. This needs RBGL 1.1.0.

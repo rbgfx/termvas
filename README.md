@@ -65,6 +65,7 @@ Inspect the current terminal and display an image:
 termvas doctor
 termvas view image.png
 termvas view before.png after.png
+termvas view icons/ --columns 30 --rows 8
 curl -s https://example.com/image.png | termvas view -
 termvas play frames/*.png --fps 10
 termvas play frames/*.png --loop
@@ -202,6 +203,10 @@ backend = Termvas::Backend.new(160, 90, enlarge: true)
 A frame that covers a large window takes longer to encode, above all with Sixel.
 Pass a number, such as <code>enlarge: 4</code>, to limit the size of the squares. On
 the command line, use <code>termvas view icon.png --enlarge</code>.
+
+<code>max_columns:</code> and <code>max_rows:</code> keep a frame smaller than the
+terminal. The commands take them as <code>--columns</code> and <code>--rows</code>,
+which suits a folder with many images.
 
 The backend reduces frames with nearest-neighbor sampling, which is fast enough
 for animation but drops thin lines and small text. For a photo or a screenshot,

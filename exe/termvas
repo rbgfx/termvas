@@ -7,10 +7,13 @@ require "termvas"
 
 USAGE = <<~TEXT
   usage: termvas doctor
-         termvas view IMAGE... [--enlarge] [--protocol NAME] [--background COLOR]
-         termvas play FILE... [--fps N] [--loop] [--enlarge] [--protocol NAME] [--background COLOR]
+         termvas view IMAGE... [options]
+         termvas play FILE... [--fps N] [--loop] [options]
+
+  options: [--columns N] [--rows N] [--enlarge] [--protocol NAME] [--background COLOR]
 
   A folder stands for its PNG files, and `termvas view -` reads an image from standard input.
+  --columns and --rows limit the size of an image to that many characters.
 TEXT
 
 # GIF and APNG files, whose animation control chunk comes before the image data.
@@ -62,6 +65,7 @@ elsif %w[view play].include?(command)
   protocol = :auto
   repeat = false
   enlarge = false
+  limits = {}
   backend = nil
   begin
     OptionParser.new(USAGE) do |options|
@@ -70,6 +74,8 @@ elsif %w[view play].include?(command)
       options.on("--background COLOR") { |value| background = value }
       options.on("--loop") { repeat = true }
       options.on("--enlarge") { enlarge = true }
+      options.on("--columns N", Integer) { |value| limits[:max_columns] = value }
+      options.on("--rows N", Integer) { |value| limits[:max_rows] = value }
     end.parse!(ARGV)
     raise ArgumentError, "fps must be positive" if fps && !fps.positive?
     raise ArgumentError, "at least one image is required" if ARGV.empty?
@@ -77,7 +83,7 @@ elsif %w[view play].include?(command)
     raise ArgumentError, "at least one image is required" if files.empty?
     background = Tessel::Color.pack(background).unpack("C3")
     show = lambda do |image|
-      backend ||= Termvas::Backend.new(image.width, image.height, protocol: protocol, max_fps: nil, inline: command == "view", smooth: command == "view", enlarge: enlarge, background: background)
+      backend ||= Termvas::Backend.new(image.width, image.height, protocol: protocol, max_fps: nil, inline: command == "view", smooth: command == "view", enlarge: enlarge, background: background, **limits)
       backend.set_pixels(image.bytes, image.width, image.height)
     end
     if command == "view"

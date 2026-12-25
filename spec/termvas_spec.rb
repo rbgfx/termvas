@@ -747,6 +747,37 @@ RSpec.describe Termvas do
     expect { Termvas::Backend.new(1, 1, fit: :none, enlarge: true, output: StringIO.new, input: StringIO.new) }.to raise_error(ArgumentError, /enlarge/)
   end
 
+  it "limits the size of a frame to a number of columns and rows" do
+    size = lambda do |protocol, inline: false, **limits|
+      input = Object.new.tap { |terminal| terminal.define_singleton_method(:winsize) { [20, 40] } }
+      backend = Termvas::Backend.new(400, 400, protocol: protocol, tmux: false, output: StringIO.new, input: input, alt_screen: false, inline: inline, **limits)
+      backend.set_pixels("\0" * 640_000)
+      backend.instance_variable_get(:@previous_size)
+    ensure
+      backend&.close
+    end
+
+    cell_width, cell_height = Termvas::Terminal.new(input: StringIO.new, output: StringIO.new).cell_size
+    expect([size.call(:blocks), size.call(:blocks, max_columns: 10), size.call(:blocks, max_rows: 4)]).to eq([[40, 40], [10, 10], [8, 8]])
+    expect(size.call(:blocks, max_columns: 99, max_rows: 99)).to eq([40, 40])
+    expect(size.call(:kitty, max_columns: 5)).to eq([5 * cell_width] * 2)
+    [false, true].each { |inline| expect(size.call(:kitty, inline: inline, max_rows: 3)).to eq([3 * cell_height] * 2) }
+    expect(size.call(:blocks, enlarge: true, max_rows: 4)).to eq([8, 8])
+    [0, 1.5, "2"].each { |value| expect { size.call(:blocks, max_rows: value) }.to raise_error(ArgumentError, /max_rows must be/) }
+    expect { size.call(:blocks, fit: :none, max_columns: 2) }.to raise_error(ArgumentError, /max_columns needs fit/)
+  end
+
+  it "limits the size of an image on the command line" do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "wide.png")
+      Tessel::Image.new(60, 60, fill: "#ff0000").write(path)
+
+      expect(run_command("view", path, "--columns", "12").first.scan(/m( +)\e/).flatten).to eq([" " * 12] * 6)
+      expect(run_command("view", path, "--rows", "3").first.scan(/m( +)\e/).flatten).to eq([" " * 6] * 3)
+      expect(run_command("view", path, "--rows", "0")[1]).to eq("termvas: max_rows must be a positive integer\n")
+    end
+  end
+
   it "enlarges an image on the command line" do
     root = File.expand_path("..", __dir__)
     Dir.mktmpdir do |directory|

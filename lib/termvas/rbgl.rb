@@ -38,7 +38,7 @@ module Termvas
 
     attr_reader :width, :height, :protocol
 
-    def initialize(width, height, protocol: :auto, fit: :contain, max_fps: 30, quantize: :fixed, tmux: :auto, output: $stdout, input: $stdin, alt_screen: true, inline: false, smooth: false, enlarge: false, background: [0, 0, 0], **_options)
+    def initialize(width, height, protocol: :auto, fit: :contain, max_fps: 30, quantize: :fixed, tmux: :auto, output: $stdout, input: $stdin, alt_screen: true, inline: false, smooth: false, enlarge: false, max_columns: nil, max_rows: nil, background: [0, 0, 0], **_options)
       super(Integer(width), Integer(height), "Termvas")
       @protocol = protocol == :auto ? Detector.protocol : protocol.to_sym
       @quantize = quantize.to_sym
@@ -50,6 +50,11 @@ module Termvas
       raise ArgumentError, "enlarge must be true, false, or a positive integer" unless [true, false].include?(enlarge) || (enlarge.is_a?(Integer) && enlarge.positive?)
       raise ArgumentError, "enlarge needs fit: :contain" if enlarge && @fit == :none
       @enlarge = enlarge
+      limits = { max_columns: max_columns, max_rows: max_rows }.compact
+      limits.each { |name, value| raise ArgumentError, "#{name} must be a positive integer" unless value.is_a?(Integer) && value.positive? }
+      raise ArgumentError, "#{limits.keys.first} needs fit: :contain" if limits.any? && @fit == :none
+      @max_columns = max_columns
+      @max_rows = max_rows
       @max_fps = max_fps.nil? ? nil : Float(max_fps)
       raise ArgumentError, "max_fps must be positive and finite" if @max_fps && (!@max_fps.positive? || !@max_fps.finite?)
       raise ArgumentError, "background must be [red, green, blue] from 0 to 255" unless background.is_a?(Array) && background.length == 3 && background.all? { |channel| channel.is_a?(Integer) && channel.between?(0, 255) }
@@ -241,14 +246,17 @@ module Termvas
       columns, rows = @terminal.size
       # Many shell prompts take two lines, which would scroll the top of a taller inline image away.
       rows = [rows - 2, 1].max if @inline
+      # The cursor moves below an image, so an image on the last row would scroll the terminal.
+      rows = [rows - 1, 1].max unless @inline || @protocol == :blocks
+      columns = [columns, *@max_columns].min
+      rows = [rows, *@max_rows].min
       if @protocol == :blocks
         factor = enlargement(width, height, columns, rows * 2)
         return factor > 1 ? [width * factor, height * factor] : Scaler.contain(width, height, columns, rows)
       end
 
       cell_width, cell_height = @terminal.cell_size
-      # The cursor moves below an image, so an image on the last row would scroll the terminal.
-      available_height = (@inline ? rows : [rows - 1, 1].max) * cell_height
+      available_height = rows * cell_height
       factor = enlargement(width, height, columns * cell_width, available_height)
       return [width * factor, height * factor] if factor > 1
 
