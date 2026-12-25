@@ -40,6 +40,8 @@ if command == "doctor"
   puts "size: #{IO.console&.winsize&.join('x') || 'unknown'}"
 elsif %w[--help -h].include?(command)
   puts USAGE
+elsif command == "--version"
+  puts Termvas::VERSION
 elsif %w[view play].include?(command)
   begin
     require "termvas/rbgl"
@@ -64,7 +66,7 @@ elsif %w[view play].include?(command)
     raise ArgumentError, "fps must be positive" if fps && !fps.positive?
     raise ArgumentError, "at least one image is required" if ARGV.empty?
     files = ARGV.flat_map { |path| File.directory?(path) ? Dir[File.join(path, "*.png")].sort : path }
-    files = [files.first] if command == "view"
+    files = files.first(1) if command == "view"
     raise ArgumentError, "at least one image is required" if files.empty?
     background = Tessel::Color.pack(background).unpack("C3")
     show = lambda do |image|
@@ -93,7 +95,7 @@ elsif %w[view play].include?(command)
     end
   rescue ArgumentError, OptionParser::ParseError, SystemCallError, Tessel::Error => error
     backend&.close
-    abort "termvas: #{error.message}"
+    abort "termvas: #{error.message.sub(/ @ \w+(?= - )/, "")}"
   end
   backend.close
 else

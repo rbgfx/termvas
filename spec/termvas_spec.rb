@@ -581,6 +581,19 @@ RSpec.describe Termvas do
     end
   end
 
+  it "explains files that it cannot show" do
+    Dir.mktmpdir do |directory|
+      missing = File.join(directory, "missing.png")
+
+      expect(run_command("view", missing)[1]).to eq("termvas: No such file or directory - #{missing}\n")
+      expect(run_command("view", directory)[1]).to eq("termvas: at least one image is required\n")
+    end
+  end
+
+  it "prints its version" do
+    expect(run_command("--version").first).to eq("#{Termvas::VERSION}\n")
+  end
+
   it "prints its usage" do
     root = File.expand_path("..", __dir__)
     usage = IO.popen([Gem.ruby, "-I#{root}/lib", "#{root}/exe/termvas", "--help"], &:read)

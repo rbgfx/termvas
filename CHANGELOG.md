@@ -7,6 +7,7 @@
 - Send fewer bytes for half blocks. A cell of one color is now a space with a background instead of a half block with two equal colors. Frames of two test games are 41% and 46% smaller and look the same. Programs that search the output of `Termvas::Encoders::Blocks.encode` for `▀` have to expect spaces and `▄` too.
 - Copy to the clipboard of the terminal with `Window#clipboard_text=`, in terminals that accept OSC 52.
 - Add `pastes:` to `Termvas::Terminal`. `Termvas::InputParser` returns text between the marks of a bracketed paste as one `:paste` event.
+- Print the version with `termvas --version`, and explain an empty folder in `termvas view`, which failed with a stack trace.
 
 ## [0.4.0] - 2026-12-24
 
