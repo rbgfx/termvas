@@ -129,14 +129,12 @@ elsif %w[view play].include?(command)
       backend ||= Termvas::Backend.new(image.width, image.height, protocol: protocol, max_fps: nil, inline: command == "view", smooth: command == "view", enlarge: enlarge, background: background, **limits)
       backend.set_pixels(image.bytes, image.width, image.height)
     end
-    if command == "view"
-      terminal = Termvas::Terminal.new
-      # A half block shows two pixels, one above the other.
-      blocks = (protocol == :auto ? Termvas::Detector.protocol : protocol) == :blocks
-      cell_width, cell_height = blocks ? [1, 2] : terminal.cell_size
-      columns, rows = terminal.size
-      columns = [columns, *limits[:max_columns]].min
-    end
+    terminal = Termvas::Terminal.new
+    # A half block shows two pixels, one above the other.
+    blocks = (protocol == :auto ? Termvas::Detector.protocol : protocol) == :blocks
+    cell_width, cell_height = blocks ? [1, 2] : terminal.cell_size
+    columns, rows = terminal.size
+    columns = [columns, *limits[:max_columns]].min
     if grid
       columns /= grid
       raise ArgumentError, "the terminal is too narrow for #{grid} images side by side" if columns < 2
@@ -163,7 +161,10 @@ elsif %w[view play].include?(command)
       clock = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }
       deadline = clock.call
       animations = Hash.new { |cache, path| cache[path] = animation?(path) && read_animation(path) }
-      frames = (repeat ? files.cycle : files.each).lazy.flat_map { |path| animations[path] || [[read_photo(path), nil]] }
+      frames = (repeat ? files.cycle : files.each).lazy.flat_map do |path|
+        # The terminal can change its size between two photos.
+        animations[path] || [[read_photo(path, terminal.size.zip([cell_width, cell_height]).map { |cells, size| cells * size }), nil]]
+      end
       frames.each do |image, delay|
         show.call(image)
         deadline = [deadline + (fps ? 1 / fps : delay || 0.1), clock.call].max

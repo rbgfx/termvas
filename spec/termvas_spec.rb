@@ -546,6 +546,9 @@ RSpec.describe Termvas do
         expect(cells["b.jpg"]).to eq(cells["b.png"])
         expect(cells["a.jpg"]).not_to eq(cells["b.jpg"])
       end
+      cells = paths.keys.to_h { |name| [name, run_command("play", File.join(directory, name)).first.gsub(/\e\[[\d;]*m/, "")] }
+      expect(cells["a.jpg"]).to eq(cells["a.png"])
+      expect(cells["b.jpg"]).to eq(cells["b.png"])
     end
   end
 
