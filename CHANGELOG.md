@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- Find JPEG files such as `IMG_1.JPG` in a folder on Linux, where an ending in capital letters was missed.
+- Show the images of a folder in the order of the numbers in their names, so that `frame10.png` follows `frame9.png`.
+
 ## [0.8.0] - 2026-12-26
 
 - `termvas view --grid N` shows images side by side with their names.

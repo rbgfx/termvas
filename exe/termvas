@@ -15,10 +15,16 @@ USAGE = <<~TEXT
 
   options: [--columns N] [--rows N] [--enlarge] [--protocol NAME] [--background COLOR]
 
-  A folder stands for its PNG files, and `termvas view -` reads an image from standard input.
+  A folder stands for its PNG and JPEG files, and `termvas view -` reads an image from standard input.
   --grid shows N images side by side, with their names above them.
   --columns and --rows limit the size of an image to that many characters.
 TEXT
+
+# Numbers in the names count as numbers, so that frame10.png follows frame9.png.
+def images_in(folder)
+  names = Dir.children(folder).grep(defined?(Tessel::JPEG) ? /\A[^.].*\.(?:png|jpe?g)\z/i : /\A[^.].*\.png\z/i)
+  names.sort_by { |name| name.b.scan(/\d+|\D+/).map { |part| part.match?(/\A\d/) ? [0, part.to_i, part] : [1, 0, part] } }.map { |name| File.join(folder, name) }
+end
 
 # GIF and APNG files, whose animation control chunk comes before the image data.
 def animation?(path)
@@ -125,7 +131,7 @@ elsif %w[view play].include?(command)
     raise ArgumentError, "fps must be positive" if fps && !fps.positive?
     raise ArgumentError, "grid must be positive" if grid && !grid.positive?
     raise ArgumentError, "at least one image is required" if ARGV.empty?
-    files = ARGV.flat_map { |path| File.directory?(path) ? Dir.glob("*.#{defined?(Tessel::JPEG) ? "{png,jpg,jpeg}" : "png"}", File::FNM_CASEFOLD, base: path).sort.map { |name| File.join(path, name) } : path }
+    files = ARGV.flat_map { |path| File.directory?(path) ? images_in(path) : path }
     raise ArgumentError, "at least one image is required" if files.empty?
     background = Tessel::Color.pack(background).unpack("C3")
     show = lambda do |image|

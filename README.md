@@ -68,8 +68,8 @@ termvas view before.png after.png
 termvas view icons/ --columns 30 --rows 8
 termvas view photos/ --grid 4
 curl -s https://example.com/image.png | termvas view -
-termvas play frames/*.png --fps 10
-termvas play frames/*.png --loop
+termvas play frames/ --fps 10
+termvas play frames/ --loop
 termvas play animation.gif
 ~~~
 

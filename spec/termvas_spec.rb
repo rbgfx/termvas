@@ -615,6 +615,14 @@ RSpec.describe Termvas do
     end
   end
 
+  it "takes the images of a folder in the order of their numbers" do
+    Dir.mktmpdir do |directory|
+      %w[f10.png f9.png F2.PNG .hidden.png].each { |name| File.binwrite(File.join(directory, name), Tessel::PNG.encode(Tessel::Image.new(1, 2))) }
+
+      expect(run_command("view", directory).first.scan(/\w+\.png$/i)).to eq(%w[F2.PNG f9.png f10.png])
+    end
+  end
+
   it "views images side by side with their names" do
     Dir.mktmpdir do |directory|
       { "a-long-name.png" => [40, 4, 200, 0, 0], "b.png" => [2, 2, 0, 200, 0], "\u65E5\u672C\u8A9E\u306E\u540D.png" => [1, 2, 0, 0, 200] }.each do |name, (width, height, *color)|
