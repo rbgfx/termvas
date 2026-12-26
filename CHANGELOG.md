@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.8.0] - 2026-12-26
 
 - `termvas view --grid N` shows images side by side with their names.
 - `termvas view` shows large JPEG photos sooner, by reading them at the size that the terminal needs. A photo of 12 megapixels takes about 0.9 seconds in place of 5.7 with half blocks. Needs a Tessel newer than 0.5.0.
