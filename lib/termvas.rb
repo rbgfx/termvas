@@ -226,7 +226,6 @@ module Termvas
         pixel = Encoders.composite(pixel, background) if pixel & 255 != 255
         "2;#{CHANNELS[pixel >> 24]};#{CHANNELS[(pixel >> 16) & 255]};#{CHANNELS[(pixel >> 8) & 255]}"
       end
-      private_class_method :color
 
       # The nearest color of the xterm palette, from its 6 x 6 x 6 cube at 16 or its gray ramp at 232.
       def palette_index(pixel)
@@ -237,7 +236,80 @@ module Termvas
         gray_error = rgb.sum { |channel| (channel - 8 - gray * 10)**2 }
         gray_error < cube_error ? 232 + gray : 16 + cube[0] * 36 + cube[1] * 6 + cube[2]
       end
-      private_class_method :palette_index
+    end
+
+    # Splits a character into two by two pixels, which shows twice the detail of a half block from left to right.
+    module Quadrants
+      # The pixels at the top left, top right, bottom left, and bottom right count 1, 2, 4, and 8.
+      SHAPES = [" ", "▘", "▝", "▀", "▖", "▌", "▞", "▛", "▗", "▚", "▐", "▜", "▄", "▙", "▟", "█"].map(&:freeze).freeze
+      private_constant :SHAPES
+
+      module_function
+
+      # The width counts two pixels for each character.
+      def encode(bytes, width, height, previous: nil, truecolor: Detector.truecolor?, background: BLACK)
+        raise ArgumentError, "width and height must be even" if width.odd? || height.odd?
+
+        colors = Hash.new { |cache, pixel| cache[pixel] = truecolor ? Blocks.color(pixel, background) : "5;#{Blocks.palette_index(pixel)}" }
+        cells = "\e[H".dup
+        size = width * 8
+        (0...height / 2).each do |row|
+          frames = [bytes, previous].compact.map { |frame| frame.byteslice(row * size, size) }
+          append_row(cells, *frames.map { |frame| pairs(frame, width, background) }, colors) if frames.first != frames[1]
+          cells << "\r\n"
+        end
+        cells
+      end
+
+      # Returns the two upper and the two lower pixels of each character.
+      def pairs(bytes, width, background)
+        pixels = bytes.unpack("N*").map! { |pixel| pixel & 255 == 255 ? pixel : Encoders.composite(pixel, background) }
+        top, bottom = pixels.each_slice(2).each_slice(width / 2).to_a
+        top.zip(bottom)
+      end
+      private_class_method :pairs
+
+      def append_row(cells, now, before = nil, colors)
+        foreground = background = nil
+        unchanged = 0
+        now.each_with_index do |((a, b), (c, d)), index|
+          if before && before[index] == now[index]
+            unchanged += 1
+            next
+          end
+          if unchanged.positive?
+            cells << "\e[#{unchanged}C"
+            unchanged = 0
+          end
+          shape, front, back = a == b && c == d && a == c ? [0, foreground, a] : split(a, b, c, d)
+          # The opposite shape swaps the colors that are already set.
+          shape, front, back = 15 - shape, back, front if shape.positive? && (front == background || back == foreground)
+          cells << "\e[38;#{colors[front]}m" if front != foreground
+          cells << "\e[48;#{colors[back]}m" if back != background
+          foreground, background = front, back
+          cells << SHAPES[shape]
+        end
+        cells << "\e[0m" if background
+      end
+      private_class_method :append_row
+
+      # Returns the shape and its two colors. The channel that varies most tells which pixels belong together,
+      # and each color is the average of its pixels.
+      def split(*pixels)
+        low, high, shift = [24, 16, 8].map { |place| [*pixels.map { |pixel| (pixel >> place) & 255 }.minmax, place] }.max_by { |least, most, _| most - least }
+        shape = 0
+        pixels.each_with_index { |pixel, index| shape |= 1 << index if ((pixel >> shift) & 255) * 2 > low + high }
+        [shape, *pixels.partition.with_index { |_, index| shape[index] == 1 }.map { |group| average(group) }]
+      end
+      private_class_method :split
+
+      def average(pixels)
+        count = pixels.length
+        return pixels.first if count == 1
+
+        [24, 16, 8].sum(255) { |shift| (pixels.sum { |pixel| (pixel >> shift) & 255 } + count / 2) / count << shift }
+      end
+      private_class_method :average
     end
 
     module Kitty

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `termvas view` shows twice the detail from left to right in terminals without an image protocol, such as Terminal and tmux. It draws with characters that split into two by two pixels, such as `▚`. Pass `--protocol blocks` for the half blocks of earlier versions, and `protocol: :quadrants` to use the new ones in the backend.
 - Find JPEG files such as `IMG_1.JPG` in a folder on Linux, where an ending in capital letters was missed.
 - Show the images of a folder in the order of the numbers in their names, so that `frame10.png` follows `frame9.png`.
 - Name the valid values when an option has an unknown one.

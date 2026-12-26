@@ -44,7 +44,9 @@ module Termvas
       @quantize = quantize.to_sym
       tmux = ENV.key?("TMUX") if tmux == :auto
       tmux &&= %i[kitty sixel].include?(@protocol)
-      raise ArgumentError, "unsupported terminal protocol: #{@protocol}; use blocks, kitty, iterm2, or sixel" unless %i[blocks kitty iterm2 sixel].include?(@protocol)
+      raise ArgumentError, "unsupported terminal protocol: #{@protocol}; use blocks, quadrants, kitty, iterm2, or sixel" unless %i[blocks quadrants kitty iterm2 sixel].include?(@protocol)
+      # The width and the height in pixels of a character, unless the terminal draws the pixels itself.
+      @cell = { blocks: [1, 2], quadrants: [2, 2] }[@protocol]
       @fit = fit.to_sym
       raise ArgumentError, "fit must be :contain or :none" unless %i[contain none].include?(@fit)
       raise ArgumentError, "enlarge must be true, false, or a positive integer" unless [true, false].include?(enlarge) || (enlarge.is_a?(Integer) && enlarge.positive?)
@@ -59,7 +61,7 @@ module Termvas
       raise ArgumentError, "max_fps must be positive and finite" if @max_fps && (!@max_fps.positive? || !@max_fps.finite?)
       raise ArgumentError, "background must be [red, green, blue] from 0 to 255" unless background.is_a?(Array) && background.length == 3 && background.all? { |channel| channel.is_a?(Integer) && channel.between?(0, 255) }
       @background = background.dup.freeze
-      @terminal = Terminal.new(input: input, output: output, alt_screen: alt_screen, tmux: tmux, key_releases: true, mouse_pixels: @protocol != :blocks, pastes: RBGL::GUI::Window.method_defined?(:clipboard_text))
+      @terminal = Terminal.new(input: input, output: output, alt_screen: alt_screen, tmux: tmux, key_releases: true, mouse_pixels: @cell.nil?, pastes: RBGL::GUI::Window.method_defined?(:clipboard_text))
       @alt_screen = alt_screen
       @inline = inline
       @smooth = smooth
@@ -152,6 +154,7 @@ module Termvas
       source = bytes
       source_size = [width, height]
       target_size = @fit == :contain ? display_size(width, height) : source_size
+      target_size = [target_size[0] * 2, target_size[1] + target_size[1] % 2] if @protocol == :quadrants
       if @previous_size && @previous_size != target_size
         @sixel_bands.clear
         @previous = nil
@@ -161,7 +164,8 @@ module Termvas
       return if @previous && @source_size == source_size && @source == source
       return if throttled?(now)
 
-      bytes, width, height = Scaler.public_send(@smooth && target_size.first <= width ? :area : :nearest, bytes, width, height, *target_size) if @fit == :contain
+      bytes, width, height = Scaler.area(bytes, width, height, *[source_size, target_size].transpose.map(&:min)) if @smooth && @fit == :contain
+      bytes, width, height = Scaler.nearest(bytes, width, height, *target_size)
       return if @previous == bytes
 
       encoded = case @protocol
@@ -170,7 +174,7 @@ module Termvas
         require "tessel"
         Encoders::ITerm2.encode(Tessel::PNG.encode(Tessel::Image.from_rgba(width, height, bytes)), width: width, height: height)
       when :sixel then "#{HOME}#{Encoders::Sixel.encode(bytes, width, height, quantize: @quantize, background: @background, bands: @sixel_bands)}"
-      else Encoders::Blocks.encode(bytes, width, height, previous: @previous, background: @background).delete_suffix("\r\n")
+      else (@protocol == :quadrants ? Encoders::Quadrants : Encoders::Blocks).encode(bytes, width, height, previous: @previous, background: @background).delete_suffix("\r\n")
       end
       encoded = place_inline(encoded, height) if @inline
       @terminal.write(@clear && !@inline ? "\e[2J#{encoded}" : encoded)
@@ -195,7 +199,7 @@ module Termvas
 
     # Reserving the rows first keeps the saved position valid when the image reaches the bottom of the screen.
     def place_inline(encoded, height)
-      cell_height = @protocol == :blocks ? 2 : @terminal.cell_size.last
+      cell_height = (@cell || @terminal.cell_size).last
       rows = (height.to_f / cell_height).ceil
       reserve = "\r#{"\n" * rows}\e[#{rows}A\e7" if @previous.nil?
       "#{reserve}\e8#{encoded.delete_prefix(HOME)}\e8\e[#{rows}B"
@@ -247,10 +251,10 @@ module Termvas
       # Many shell prompts take two lines, which would scroll the top of a taller inline image away.
       rows = [rows - 2, 1].max if @inline
       # The cursor moves below an image, so an image on the last row would scroll the terminal.
-      rows = [rows - 1, 1].max unless @inline || @protocol == :blocks
+      rows = [rows - 1, 1].max unless @inline || @cell
       columns = [columns, *@max_columns].min
       rows = [rows, *@max_rows].min
-      if @protocol == :blocks
+      if @cell
         factor = enlargement(width, height, columns, rows * 2)
         return factor > 1 ? [width * factor, height * factor] : Scaler.contain(width, height, columns, rows)
       end
@@ -274,7 +278,7 @@ module Termvas
     def map_mouse_events(events)
       return events unless @previous_size
 
-      cell_width, cell_height = @protocol == :blocks ? [1, 2] : @terminal.cell_size
+      cell_width, cell_height = @cell || @terminal.cell_size
       events.filter_map do |event|
         next event unless event.key?(:x) && event.key?(:y)
 

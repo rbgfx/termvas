@@ -76,10 +76,12 @@ def view_image(path, box)
   end
 end
 
-def shrink(image, width, height)
+# A larger factor returns the same picture with more detail.
+def shrink(image, width, height, factor)
   scale = [width.fdiv(image.width), height.fdiv(image.height), 1].min
-  size = [image.width, image.height].map { |side| [(side * scale).floor, 1].max }
-  Tessel::Image.from_rgba(*size, Termvas::Scaler.area(image.bytes, image.width, image.height, *size).first)
+  size = [image.width, image.height].map { |side| [(side * scale).floor, 1].max * factor }
+  smooth = Termvas::Scaler.area(image.bytes, image.width, image.height, *[size, [image.width, image.height]].transpose.map(&:min))
+  Tessel::Image.from_rgba(*size, Termvas::Scaler.nearest(*smooth, *size).first)
 end
 
 # Cuts or fills the name to a number of terminal columns. East Asian characters take two.
@@ -112,6 +114,7 @@ elsif %w[view play].include?(command)
   fps = nil
   background = "#000000"
   protocol = :auto
+  chosen = ENV["TERMVAS_PROTOCOL"]
   repeat = false
   enlarge = false
   limits = {}
@@ -120,7 +123,7 @@ elsif %w[view play].include?(command)
   begin
     OptionParser.new(USAGE) do |options|
       options.on("--fps N", Float) { |value| fps = value }
-      options.on("--protocol NAME") { |value| protocol = value.to_sym }
+      options.on("--protocol NAME") { |value| protocol = chosen = value.to_sym }
       options.on("--background COLOR") { |value| background = value }
       options.on("--loop") { repeat = true }
       options.on("--grid N", Integer) { |value| grid = value } if command == "view"
@@ -139,9 +142,12 @@ elsif %w[view play].include?(command)
       backend.set_pixels(image.bytes, image.width, image.height)
     end
     terminal = Termvas::Terminal.new
-    # A half block shows two pixels, one above the other.
-    blocks = (protocol == :auto ? Termvas::Detector.protocol : protocol) == :blocks
-    cell_width, cell_height = blocks ? [1, 2] : terminal.cell_size
+    protocol = Termvas::Detector.protocol if protocol == :auto
+    # Quadrants show more detail and take longer, which suits an image that stands still.
+    protocol = :quadrants if command == "view" && protocol == :blocks && !chosen
+    # A half block shows two pixels, one above the other. Quadrants have twice as many in both directions, as long as a pixel is square.
+    detail = protocol == :quadrants ? 2 : 1
+    cell_width, cell_height = { blocks: [1, 2], quadrants: [1, 2] }.fetch(protocol) { terminal.cell_size }
     columns, rows = terminal.size
     columns = [columns, *limits[:max_columns]].min
     if grid
@@ -151,9 +157,11 @@ elsif %w[view play].include?(command)
       files.each_slice(grid) do |paths|
         # The gap between two images is one character wide.
         box = [(columns - 1) * cell_width, [[rows - 3, 1].max, *limits[:max_rows]].min * cell_height]
-        images = paths.map { |path| shrink(view_image(path, box), *box) }
-        row = Tessel::Image.new(columns * cell_width * paths.length, images.map(&:height).max.fdiv(cell_height).ceil * cell_height)
-        images.each_with_index { |image, index| row.blit(image, index * columns * cell_width, 0, blend: :copy) }
+        images = paths.map { |path| shrink(view_image(path, box.map { |side| side * detail }), *box, detail) }
+        row = Tessel::Image.new(columns * cell_width * detail * paths.length, images.map(&:height).max.fdiv(cell_height * detail).ceil * cell_height * detail)
+        images.each_with_index { |image, index| row.blit(image, index * columns * cell_width * detail, 0, blend: :copy) }
+        # Without this limit, a row that is narrower than the terminal would grow to its width.
+        limits[:max_columns] = columns * paths.length if detail > 1
         puts paths.map { |path| "#{label(path, columns - 1)} " }.join.rstrip
         show.call(row)
         backend.close
@@ -162,7 +170,7 @@ elsif %w[view play].include?(command)
     elsif command == "view"
       files.each do |path|
         puts path if files.length > 1
-        show.call(view_image(path, [columns * cell_width, rows * cell_height]))
+        show.call(view_image(path, [columns * cell_width * detail, rows * cell_height * detail]))
         backend.close
         backend = nil
       end

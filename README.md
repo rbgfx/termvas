@@ -18,7 +18,7 @@ Termvas presents RGBA frames in terminals through half blocks, Kitty, iTerm2, or
 ## Features
 
 - Automatic protocol detection with a manual override.
-- Half-block output that works in ordinary ANSI terminals.
+- Half-block and quadrant output that works in ordinary ANSI terminals.
 - Kitty, iTerm2, and Sixel image protocols.
 - Commands that view images and play GIF, APNG, and frame sequences.
 - Split-safe CSI, keyboard, wheel, and SGR mouse input parsing.
@@ -54,7 +54,7 @@ gem install termvas
 ### Requirements
 
 - Ruby 3.1 or newer.
-- Half-block output works in ANSI terminals; Kitty, iTerm2, and Sixel output require matching terminal support.
+- Half-block and quadrant output works in ANSI terminals; Kitty, iTerm2, and Sixel output require matching terminal support.
 - `require "termvas"` and `termvas doctor` need no extra gems. The RBGL backend needs `rbgl`; `view` / `play`, iTerm2 output, and median-cut Sixel quantization also need `tessel`. GIF and APNG playback needs `flipbook`.
 
 ## Quick Start
@@ -243,6 +243,13 @@ On the command line, use <code>termvas view icon.png --background "#ffffff"</cod
 Automatic detection also selects half blocks inside GNU screen. There, and in
 Terminal before macOS 26, Termvas draws half blocks with the 256-color palette
 because those programs misread 24-bit colors.
+
+In a terminal without an image protocol, <code>termvas view</code> draws with
+quadrants, characters such as <code>▚</code> that split into two by two pixels.
+They show twice the detail of half blocks from left to right. Encoding them takes
+about one and a half times as long, so <code>termvas play</code> and the backend
+use half blocks unless you select <code>protocol: :quadrants</code>. If your font
+draws them with gaps, use <code>--protocol blocks</code>.
 
 ## SSH
 

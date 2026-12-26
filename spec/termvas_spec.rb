@@ -507,8 +507,8 @@ RSpec.describe Termvas do
     end
   end
 
-  def run_command(*arguments, load_path: [], stdin_data: "")
-    env = { "TERMVAS_PROTOCOL" => "blocks", "TERM_PROGRAM" => nil, "STY" => nil }
+  def run_command(*arguments, load_path: [], stdin_data: "", protocol: "blocks")
+    env = { "TERMVAS_PROTOCOL" => protocol, "TERM_PROGRAM" => nil, "STY" => nil, "TMUX" => nil, "KITTY_WINDOW_ID" => nil, "TERM" => "xterm" }
     paths = [File.expand_path("../lib", __dir__), *load_path].map { |path| "-I#{path}" }
     Open3.capture3(env, Gem.ruby, *paths, File.expand_path("../exe/termvas", __dir__), *arguments, stdin_data: stdin_data, binmode: true)
   end
@@ -620,6 +620,25 @@ RSpec.describe Termvas do
       %w[f10.png f9.png F2.PNG .hidden.png].each { |name| File.binwrite(File.join(directory, name), Tessel::PNG.encode(Tessel::Image.new(1, 2))) }
 
       expect(run_command("view", directory).first.scan(/\w+\.png$/i)).to eq(%w[F2.PNG f9.png f10.png])
+    end
+  end
+
+  it "views images with quadrants unless a protocol is chosen, in a grid at the same size" do
+    Dir.mktmpdir do |directory|
+      image = Tessel::Image.new(4, 4, fill: "#c80000")
+      image.fill_rect(1, 1, 1, 1, "#0000c8")
+      paths = %w[a.png b.png].map { |name| File.join(directory, name).tap { |path| image.write(path) } }
+      shapes = ->(*arguments, **options) { run_command("view", *arguments, **options).first.force_encoding("UTF-8")[/\e8.*/m].delete("\r").gsub(/\e(?:\[[\d;]*[A-Za-z]|\d)/, "").lines.map(&:chomp).first(2) }
+
+      expect(shapes.call(paths[0], protocol: nil)).to eq([" ▄  ", "    "])
+      expect(shapes.call(paths[0], "--grid", "1", protocol: nil).map { |line| line[0, 4] }).to eq([" ▄  ", "    "])
+      large = Tessel::Image.new(160, 8, fill: "#c80000")
+      80.times { |x| large.fill_rect(x * 2 + 1, 0, 1, 8, "#0000c8") }
+      large.write(paths[1])
+      expect(shapes.call(paths[1], protocol: nil).first).to match(/\A(?:▌{80}|▐{80})\z/)
+      expect(shapes.call(paths[1], "--grid", "2", protocol: nil).first).to match(/\A.{39} +\z/)
+      expect(shapes.call(paths[1]).first).to eq(" " * 80)
+      expect(shapes.call(paths[1], "--protocol", "blocks", protocol: nil).first).to eq(" " * 80)
     end
   end
 
@@ -813,6 +832,56 @@ RSpec.describe Termvas do
     expect(size.call(:blocks, true, width: 4, height: 3)).to eq([8, 6])
     [0, 1.5, "2"].each { |value| expect { size.call(:kitty, value) }.to raise_error(ArgumentError, /enlarge/) }
     expect { Termvas::Backend.new(1, 1, fit: :none, enlarge: true, output: StringIO.new, input: StringIO.new) }.to raise_error(ArgumentError, /enlarge/)
+  end
+
+  describe "quadrants" do
+    # Returns the colors of the four pixels of each character, by row.
+    def read_cells(output)
+      front = back = nil
+      output.dup.force_encoding("UTF-8").delete_prefix("\e[H").split("\r\n").map do |line|
+        line.scan(/\e\[(\d+);2;([\d;]+)m|([^\e\[\dm;])/).filter_map do |place, color, shape|
+          place == "38" ? front = color.split(";").map(&:to_i) : back = color.split(";").map(&:to_i) if color
+          next unless shape
+
+          Array.new(4) { |bit| " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█".index(shape)[bit] == 1 ? front : back }
+        end
+      end
+    end
+
+    it "shows every arrangement of two colors exactly" do
+      red, blue = [200, 10, 20], [30, 40, 220]
+      cells = Array.new(16) { |shape| Array.new(4) { |bit| shape[bit] == 1 ? red : blue } }
+      pixels = [0, 2].flat_map { |half| cells.flat_map { |cell| cell[half, 2] } }.flat_map { |color| [*color, 255] }.pack("C*")
+      output = Termvas::Encoders::Quadrants.encode(pixels, 32, 2, truecolor: true)
+      expect(read_cells(output)).to eq([cells])
+      expect(output.scan(/\e\[[34]8/).length).to be <= 5
+      expect(Termvas::Encoders::Quadrants.encode(pixels, 32, 2, truecolor: false)).to match(/\e\[48;5;\d+m/)
+      expect { Termvas::Encoders::Quadrants.encode(pixels, 64, 1) }.to raise_error(ArgumentError, /even/)
+    end
+
+    it "averages the pixels that share a color, and draws clear ones over the background" do
+      encode = ->(*colors) { read_cells(Termvas::Encoders::Quadrants.encode(colors.flatten.pack("C*"), 2, 2, truecolor: true, background: [0, 0, 100])).flatten(1) }
+      expect(encode.call([250, 0, 0, 255], [240, 0, 0, 255], [10, 0, 0, 255], [21, 9, 0, 255])).to eq([[[245, 0, 0], [245, 0, 0], [16, 5, 0], [16, 5, 0]]])
+      expect(encode.call([200, 0, 0, 0], [0, 0, 0, 0], [200, 0, 0, 255], [200, 0, 0, 255])).to eq([[[0, 0, 100], [0, 0, 100], [200, 0, 0], [200, 0, 0]]])
+    end
+
+    it "sends only the characters that changed" do
+      first = "\xFF".b * (6 * 4 * 4)
+      second = first.dup.tap { |bytes| bytes[(6 * 3 + 5) * 4, 3] = "\0\0\0" }
+      expect(Termvas::Encoders::Quadrants.encode(second, 6, 4, previous: first, truecolor: true)).to eq("\e[H\r\n\e[2C\e[38;2;255;255;255m\e[48;2;0;0;0m▛\e[0m\r\n")
+      expect(Termvas::Encoders::Quadrants.encode(first, 6, 4, previous: first)).to eq("\e[H\r\n\r\n")
+    end
+
+    it "keeps the size of half blocks and maps the mouse to the pixels of the frame" do
+      input = StringIO.new("\e[<0;3;2M")
+      output = StringIO.new
+      backend = Termvas::Backend.new(4, 4, protocol: :quadrants, output: output, input: input, alt_screen: false)
+      backend.set_pixels(Array.new(16) { |index| [index * 10, 0, 0, 255] }.flatten.pack("C*"))
+      expect(read_cells(output.string[/\e\[H.*/m].sub(/\e\[\?.*/m, "")).map(&:length)).to eq([4, 4])
+      expect(backend.poll_events.map { |event| event.to_h.values_at(:type, :x, :y) }).to eq([[:mouse_press, 2.0, 2.0]])
+    ensure
+      backend&.close
+    end
   end
 
   it "limits the size of a frame to a number of columns and rows" do
