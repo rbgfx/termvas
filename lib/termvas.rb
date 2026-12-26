@@ -285,7 +285,7 @@ module Termvas
       # `bands` keeps the encoded bands of the previous frame, which has to have the same width, palette, and background.
       def encode(bytes, width, height, palette: nil, quantize: :fixed, background: BLACK, bands: {})
         quantize = quantize.to_sym
-        raise ArgumentError, "unsupported Sixel quantizer: #{quantize}" unless %i[fixed median_cut].include?(quantize)
+        raise ArgumentError, "unsupported Sixel quantizer: #{quantize}; use :fixed or :median_cut" unless %i[fixed median_cut].include?(quantize)
         if quantize == :median_cut
           raise ArgumentError, "palette cannot be combined with median cut" if palette
           require "tessel"

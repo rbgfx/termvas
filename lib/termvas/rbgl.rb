@@ -44,7 +44,7 @@ module Termvas
       @quantize = quantize.to_sym
       tmux = ENV.key?("TMUX") if tmux == :auto
       tmux &&= %i[kitty sixel].include?(@protocol)
-      raise ArgumentError, "unsupported terminal protocol: #{@protocol}" unless %i[blocks kitty iterm2 sixel].include?(@protocol)
+      raise ArgumentError, "unsupported terminal protocol: #{@protocol}; use blocks, kitty, iterm2, or sixel" unless %i[blocks kitty iterm2 sixel].include?(@protocol)
       @fit = fit.to_sym
       raise ArgumentError, "fit must be :contain or :none" unless %i[contain none].include?(@fit)
       raise ArgumentError, "enlarge must be true, false, or a positive integer" unless [true, false].include?(enlarge) || (enlarge.is_a?(Integer) && enlarge.positive?)
