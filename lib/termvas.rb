@@ -273,6 +273,13 @@ module Termvas
     end
 
     module Sixel
+      # For each channel value the nearest of the six levels of the color cube, and the square of the
+      # distance to it. For each sum of the channels the nearest of the 40 grays.
+      LEVELS = Array.new(256) { |value| (value * 5.0 / 255).round }.freeze
+      ERRORS = LEVELS.each_with_index.map { |level, value| (value - level * 51)**2 }.freeze
+      GRAYS = Array.new(766) { |sum| (sum / 3.0 * 39 / 255).round }.freeze
+      private_constant :LEVELS, :ERRORS, :GRAYS
+
       module_function
 
       # `bands` keeps the encoded bands of the previous frame, which has to have the same width, palette, and background.
@@ -290,7 +297,7 @@ module Termvas
         nearest = Hash.new do |cache, pixel|
           opaque = Encoders.composite(pixel, background)
           rgb = [opaque >> 24, (opaque >> 16) & 255, (opaque >> 8) & 255]
-          cache[pixel] = fixed_palette ? fixed_index(rgb, palette) : palette.each_index.min_by { |index| distance(rgb, palette[index]) }
+          cache[pixel] = fixed_palette ? fixed_index(*rgb) : palette.each_index.min_by { |index| distance(rgb, palette[index]) }
         end
         source, stride = quantized ? [quantized, width] : [bytes, width * 4]
         used = {}
@@ -328,11 +335,14 @@ module Termvas
       end
       private_class_method :sixel_rows
 
-      def fixed_index(rgb, palette)
-        red, green, blue = rgb.map { |channel| (channel * 5.0 / 255).round }
-        cube = red * 36 + green * 6 + blue
-        gray = 216 + (rgb.sum / 3.0 * 39 / 255).round
-        distance(rgb, palette[cube]) <= distance(rgb, palette[gray]) ? cube : gray
+      def fixed_index(red, green, blue)
+        gray = GRAYS[red + green + blue]
+        value = gray * 255 / 39
+        if ERRORS[red] + ERRORS[green] + ERRORS[blue] <= (red - value)**2 + (green - value)**2 + (blue - value)**2
+          LEVELS[red] * 36 + LEVELS[green] * 6 + LEVELS[blue]
+        else
+          216 + gray
+        end
       end
       private_class_method :fixed_index
 
