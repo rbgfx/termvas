@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Show the other images when `termvas view` cannot read one of them, name that file, and exit with status 1. The command stopped with "unknown image format".
+
 ## [0.9.0] - 2026-12-26
 
 - `termvas view` shows twice the detail from left to right in terminals without an image protocol, such as Terminal and tmux. It draws with characters that split into two by two pixels, such as `▚`. Pass `--protocol blocks` for the half blocks of earlier versions, and `protocol: :quadrants` to use the new ones in the backend.

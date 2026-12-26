@@ -46,8 +46,17 @@ def read_animation(path)
 rescue LoadError
   raise ArgumentError, "GIF and APNG files need Flipbook; run `gem install flipbook`"
 rescue Flipbook::Error => error
-  raise ArgumentError, "#{path}: #{error.message}"
+  raise ArgumentError, error.message
 end
+
+# The errors of files that cannot be opened have the name already.
+def naming(path)
+  yield
+rescue ArgumentError, Tessel::Error => error
+  raise ArgumentError, "#{path == "-" ? "standard input" : path}: #{error.message}"
+end
+
+def message(error) = "termvas: #{error.message.sub(/ @ \w+(?= - )/, "")}"
 
 # The first frame of an animation, or the image.
 def read_image(path, box)
@@ -66,14 +75,19 @@ def read_photo(path, box = nil)
   image.respond_to?(:upright) ? image.upright : image
 end
 
+# Returns nil after a warning when the file is not an image, so that the others still appear.
 def view_image(path, box)
-  return read_image(path, box) unless path == "-"
+  naming(path) do
+    next read_image(path, box) unless path == "-"
 
-  Tempfile.create("termvas", binmode: true) do |file|
-    IO.copy_stream($stdin, file)
-    file.flush
-    read_image(file.path, box)
+    Tempfile.create("termvas", binmode: true) do |file|
+      IO.copy_stream($stdin, file)
+      file.flush
+      read_image(file.path, box)
+    end
   end
+rescue ArgumentError, SystemCallError => error
+  warn message(error)
 end
 
 # A larger factor returns the same picture with more detail.
@@ -135,7 +149,8 @@ elsif %w[view play].include?(command)
     raise ArgumentError, "grid must be positive" if grid && !grid.positive?
     raise ArgumentError, "at least one image is required" if ARGV.empty?
     files = ARGV.flat_map { |path| File.directory?(path) ? images_in(path) : path }
-    raise ArgumentError, "at least one image is required" if files.empty?
+    raise ArgumentError, "no images in #{ARGV.join(", ")}" if files.empty?
+    failed = false
     background = Tessel::Color.pack(background).unpack("C3")
     show = lambda do |image|
       backend ||= Termvas::Backend.new(image.width, image.height, protocol: protocol, max_fps: nil, inline: command == "view", smooth: command == "view", enlarge: enlarge, background: background, **limits)
@@ -157,9 +172,12 @@ elsif %w[view play].include?(command)
       files.each_slice(grid) do |paths|
         # The gap between two images is one character wide.
         box = [(columns - 1) * cell_width, [[rows - 3, 1].max, *limits[:max_rows]].min * cell_height]
-        images = paths.map { |path| shrink(view_image(path, box.map { |side| side * detail }), *box, detail) }
-        row = Tessel::Image.new(columns * cell_width * detail * paths.length, images.map(&:height).max.fdiv(cell_height * detail).ceil * cell_height * detail)
-        images.each_with_index { |image, index| row.blit(image, index * columns * cell_width * detail, 0, blend: :copy) }
+        images = paths.map { |path| view_image(path, box.map { |side| side * detail })&.then { |image| shrink(image, *box, detail) } }
+        failed ||= images.any?(&:nil?)
+        next if images.none?
+
+        row = Tessel::Image.new(columns * cell_width * detail * paths.length, images.compact.map(&:height).max.fdiv(cell_height * detail).ceil * cell_height * detail)
+        images.each_with_index { |image, index| row.blit(image, index * columns * cell_width * detail, 0, blend: :copy) if image }
         # Without this limit, a row that is narrower than the terminal would grow to its width.
         limits[:max_columns] = columns * paths.length if detail > 1
         puts paths.map { |path| "#{label(path, columns - 1)} " }.join.rstrip
@@ -169,18 +187,21 @@ elsif %w[view play].include?(command)
       end
     elsif command == "view"
       files.each do |path|
+        image = view_image(path, [columns * cell_width * detail, rows * cell_height * detail])
+        next failed = true unless image
+
         puts path if files.length > 1
-        show.call(view_image(path, [columns * cell_width * detail, rows * cell_height * detail]))
+        show.call(image)
         backend.close
         backend = nil
       end
     else
       clock = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }
       deadline = clock.call
-      animations = Hash.new { |cache, path| cache[path] = animation?(path) && read_animation(path) }
+      animations = Hash.new { |cache, path| cache[path] = animation?(path) && naming(path) { read_animation(path) } }
       frames = (repeat ? files.cycle : files.each).lazy.flat_map do |path|
         # The terminal can change its size between two photos.
-        animations[path] || [[read_photo(path, terminal.size.zip([cell_width, cell_height]).map { |cells, size| cells * size }), nil]]
+        animations[path] || [[naming(path) { read_photo(path, terminal.size.zip([cell_width, cell_height]).map { |cells, size| cells * size }) }, nil]]
       end
       frames.each do |image, delay|
         show.call(image)
@@ -197,9 +218,10 @@ elsif %w[view play].include?(command)
     end
   rescue ArgumentError, OptionParser::ParseError, SystemCallError, Tessel::Error => error
     backend&.close
-    abort "termvas: #{error.message.sub(/ @ \w+(?= - )/, "")}"
+    abort message(error)
   end
   backend&.close
+  exit 1 if failed
 else
   warn USAGE
   exit 1

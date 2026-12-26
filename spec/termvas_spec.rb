@@ -595,7 +595,7 @@ RSpec.describe Termvas do
       File.binwrite(apng, "\x89PNG\r\n\x1a\n\0\0\0\x08acTL".b)
 
       expect(run_command("play", gif, "--fps", "100", load_path: [directory]).first.scan(/48;2;[\d;]+/)).to eq(["48;2;0;0;0", "48;2;90;0;0"])
-      expect(run_command("play", apng, load_path: [directory])[1]).to eq("termvas: APNG files need a Flipbook newer than 0.4.1\n")
+      expect(run_command("play", apng, load_path: [directory])[1]).to eq("termvas: #{apng}: APNG files need a Flipbook newer than 0.4.1\n")
     end
   end
 
@@ -680,7 +680,7 @@ RSpec.describe Termvas do
       _, error, status = run_command("play", File.join(directory, "a.gif"), load_path: [directory])
 
       expect(status).not_to be_success
-      expect(error).to eq("termvas: GIF and APNG files need Flipbook; run `gem install flipbook`\n")
+      expect(error).to eq("termvas: #{File.join(directory, "a.gif")}: GIF and APNG files need Flipbook; run `gem install flipbook`\n")
     end
   end
 
@@ -689,7 +689,18 @@ RSpec.describe Termvas do
       missing = File.join(directory, "missing.png")
 
       expect(run_command("view", missing)[1]).to eq("termvas: No such file or directory - #{missing}\n")
-      expect(run_command("view", directory)[1]).to eq("termvas: at least one image is required\n")
+      expect(run_command("view", directory)[1]).to eq("termvas: no images in #{directory}\n")
+
+      broken, *images = %w[a.png b.png c.png].map { |name| File.join(directory, name) }
+      File.write(broken, "text")
+      images.each { |path| Tessel::Image.new(2, 2, fill: "#ff0000").write(path) }
+      [[], %w[--grid 2], %w[--grid 1]].each do |options|
+        output, error, status = run_command("view", directory, *options, "--protocol", "blocks")
+        expect(images.map { |path| output.include?(File.basename(path)) }).to eq([true, true])
+        expect([error, status.exitstatus]).to eq(["termvas: #{broken}: unknown image format\n", 1])
+      end
+      expect(run_command("view", "-", stdin_data: "text")[1]).to eq("termvas: standard input: unknown image format\n")
+      expect(run_command("play", broken)[1]).to eq("termvas: #{broken}: unknown image format\n")
     end
   end
 
