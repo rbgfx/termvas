@@ -7,12 +7,13 @@ require "termvas"
 
 USAGE = <<~TEXT
   usage: termvas doctor
-         termvas view IMAGE... [options]
+         termvas view IMAGE... [--grid N] [options]
          termvas play FILE... [--fps N] [--loop] [options]
 
   options: [--columns N] [--rows N] [--enlarge] [--protocol NAME] [--background COLOR]
 
   A folder stands for its PNG files, and `termvas view -` reads an image from standard input.
+  --grid shows N images side by side, with their names above them.
   --columns and --rows limit the size of an image to that many characters.
 TEXT
 
@@ -50,6 +51,33 @@ def read_photo(path)
   image.respond_to?(:upright) ? image.upright : image
 end
 
+def view_image(path)
+  return read_image(path) unless path == "-"
+
+  Tempfile.create("termvas", binmode: true) do |file|
+    IO.copy_stream($stdin, file)
+    file.flush
+    read_image(file.path)
+  end
+end
+
+def shrink(image, width, height)
+  scale = [width.fdiv(image.width), height.fdiv(image.height), 1].min
+  size = [image.width, image.height].map { |side| [(side * scale).floor, 1].max }
+  Tessel::Image.from_rgba(*size, Termvas::Scaler.area(image.bytes, image.width, image.height, *size).first)
+end
+
+# Cuts or fills the name to a number of terminal columns. East Asian characters take two.
+def label(path, columns)
+  shown = File.basename(path).scrub.unicode_normalize(:nfc).gsub(/[[:cntrl:]]/, "?").each_char.with_object(+"") do |character, name|
+    width = character.ord >= 0x1100 ? 2 : 1
+    break name if (columns -= width).negative?
+
+    name << character
+  end
+  shown + " " * [columns, 0].max
+end
+
 command = ARGV.shift
 if command == "doctor"
   puts "protocol: #{Termvas::Detector.protocol}"
@@ -72,6 +100,7 @@ elsif %w[view play].include?(command)
   repeat = false
   enlarge = false
   limits = {}
+  grid = nil
   backend = nil
   begin
     OptionParser.new(USAGE) do |options|
@@ -79,11 +108,13 @@ elsif %w[view play].include?(command)
       options.on("--protocol NAME") { |value| protocol = value.to_sym }
       options.on("--background COLOR") { |value| background = value }
       options.on("--loop") { repeat = true }
+      options.on("--grid N", Integer) { |value| grid = value } if command == "view"
       options.on("--enlarge") { enlarge = true }
       options.on("--columns N", Integer) { |value| limits[:max_columns] = value }
       options.on("--rows N", Integer) { |value| limits[:max_rows] = value }
     end.parse!(ARGV)
     raise ArgumentError, "fps must be positive" if fps && !fps.positive?
+    raise ArgumentError, "grid must be positive" if grid && !grid.positive?
     raise ArgumentError, "at least one image is required" if ARGV.empty?
     files = ARGV.flat_map { |path| File.directory?(path) ? Dir.glob("*.#{defined?(Tessel::JPEG) ? "{png,jpg,jpeg}" : "png"}", File::FNM_CASEFOLD, base: path).sort.map { |name| File.join(path, name) } : path }
     raise ArgumentError, "at least one image is required" if files.empty?
@@ -92,19 +123,29 @@ elsif %w[view play].include?(command)
       backend ||= Termvas::Backend.new(image.width, image.height, protocol: protocol, max_fps: nil, inline: command == "view", smooth: command == "view", enlarge: enlarge, background: background, **limits)
       backend.set_pixels(image.bytes, image.width, image.height)
     end
-    if command == "view"
+    if grid
+      terminal = Termvas::Terminal.new
+      # A half block shows two pixels, one above the other.
+      blocks = (protocol == :auto ? Termvas::Detector.protocol : protocol) == :blocks
+      cell_width, cell_height = blocks ? [1, 2] : terminal.cell_size
+      columns, rows = terminal.size
+      columns = [columns, *limits[:max_columns]].min / grid
+      raise ArgumentError, "the terminal is too narrow for #{grid} images side by side" if columns < 2
+
+      files.each_slice(grid) do |paths|
+        # The gap between two images is one character wide.
+        images = paths.map { |path| view_image(path).then { |image| shrink(image, (columns - 1) * cell_width, [[rows - 3, 1].max, *limits[:max_rows]].min * cell_height) } }
+        row = Tessel::Image.new(columns * cell_width * paths.length, images.map(&:height).max.fdiv(cell_height).ceil * cell_height)
+        images.each_with_index { |image, index| row.blit(image, index * columns * cell_width, 0, blend: :copy) }
+        puts paths.map { |path| "#{label(path, columns - 1)} " }.join.rstrip
+        show.call(row)
+        backend.close
+        backend = nil
+      end
+    elsif command == "view"
       files.each do |path|
         puts path if files.length > 1
-        image = if path == "-"
-          Tempfile.create("termvas", binmode: true) do |file|
-            IO.copy_stream($stdin, file)
-            file.flush
-            read_image(file.path)
-          end
-        else
-          read_image(path)
-        end
-        show.call(image)
+        show.call(view_image(path))
         backend.close
         backend = nil
       end

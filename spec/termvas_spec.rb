@@ -593,6 +593,27 @@ RSpec.describe Termvas do
     end
   end
 
+  it "views images side by side with their names" do
+    Dir.mktmpdir do |directory|
+      { "a-long-name.png" => [40, 4, 200, 0, 0], "b.png" => [2, 2, 0, 200, 0], "\u65E5\u672C\u8A9E\u306E\u540D.png" => [1, 2, 0, 0, 200] }.each do |name, (width, height, *color)|
+        Tessel::Image.new(width, height, fill: [*color, 255]).write(File.join(directory, name))
+      end
+      output, _, status = run_command("view", directory, "--grid", "2", "--columns", "20")
+      expect(status).to be_success
+      lines = output.force_encoding("UTF-8").lines.map(&:chomp)
+      # The names are cut to the width of a column, in which these characters take two places.
+      expect(lines[0]).to eq("a-long-na b.png")
+      expect(lines[2]).to end_with("\u65E5\u672C\u8A9E\u306E")
+      # The first image shrinks to 9 columns, a gap of one follows, and the second keeps its 2 pixels.
+      cells = lines[2].scan(/(38|48);2;([\d;]+)m|([\u2580 ])/).slice_when { |_, (code)| code }.map { |(_, color), *shown| [color, shown.length] }
+      expect(cells).to eq([["200;0;0", 0], ["0;0;0", 10], ["0;200;0", 2], ["0;0;0", 8]])
+
+      expect(run_command("view", directory, "--grid", "0")[1]).to eq("termvas: grid must be positive\n")
+      expect(run_command("view", directory, "--grid", "50", "--columns", "60")[1]).to eq("termvas: the terminal is too narrow for 50 images side by side\n")
+      expect(run_command("play", directory, "--grid", "2")[1]).to include("invalid option")
+    end
+  end
+
   it "views a transparent image over the given background" do
     Dir.mktmpdir do |directory|
       path = File.join(directory, "clear.png")
