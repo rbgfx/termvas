@@ -41,23 +41,29 @@ rescue Flipbook::Error => error
 end
 
 # The first frame of an animation, or the image.
-def read_image(path)
-  File.binread(path, 4) == "GIF8" ? read_animation(path).first.first : read_photo(path)
+def read_image(path, box)
+  File.binread(path, 4) == "GIF8" ? read_animation(path).first.first : read_photo(path, box)
 end
 
-# Phones store many photos sideways.
-def read_photo(path)
-  image = Tessel.read(path)
+# Phones store many photos sideways. A large JPEG file is read at a part of its size, but not
+# smaller than it is shown in the box, on its side or upright.
+def read_photo(path, box = nil)
+  if box && Tessel.respond_to?(:size)
+    size = Tessel.size(path)
+    scale = [size, size.reverse].map { |sides| box.zip(sides).map { |space, side| space.fdiv(side) }.min }.max
+    options = { min_size: size.map { |side| side * scale } }
+  end
+  image = Tessel.read(path, **options.to_h)
   image.respond_to?(:upright) ? image.upright : image
 end
 
-def view_image(path)
-  return read_image(path) unless path == "-"
+def view_image(path, box)
+  return read_image(path, box) unless path == "-"
 
   Tempfile.create("termvas", binmode: true) do |file|
     IO.copy_stream($stdin, file)
     file.flush
-    read_image(file.path)
+    read_image(file.path, box)
   end
 end
 
@@ -123,18 +129,22 @@ elsif %w[view play].include?(command)
       backend ||= Termvas::Backend.new(image.width, image.height, protocol: protocol, max_fps: nil, inline: command == "view", smooth: command == "view", enlarge: enlarge, background: background, **limits)
       backend.set_pixels(image.bytes, image.width, image.height)
     end
-    if grid
+    if command == "view"
       terminal = Termvas::Terminal.new
       # A half block shows two pixels, one above the other.
       blocks = (protocol == :auto ? Termvas::Detector.protocol : protocol) == :blocks
       cell_width, cell_height = blocks ? [1, 2] : terminal.cell_size
       columns, rows = terminal.size
-      columns = [columns, *limits[:max_columns]].min / grid
+      columns = [columns, *limits[:max_columns]].min
+    end
+    if grid
+      columns /= grid
       raise ArgumentError, "the terminal is too narrow for #{grid} images side by side" if columns < 2
 
       files.each_slice(grid) do |paths|
         # The gap between two images is one character wide.
-        images = paths.map { |path| view_image(path).then { |image| shrink(image, (columns - 1) * cell_width, [[rows - 3, 1].max, *limits[:max_rows]].min * cell_height) } }
+        box = [(columns - 1) * cell_width, [[rows - 3, 1].max, *limits[:max_rows]].min * cell_height]
+        images = paths.map { |path| shrink(view_image(path, box), *box) }
         row = Tessel::Image.new(columns * cell_width * paths.length, images.map(&:height).max.fdiv(cell_height).ceil * cell_height)
         images.each_with_index { |image, index| row.blit(image, index * columns * cell_width, 0, blend: :copy) }
         puts paths.map { |path| "#{label(path, columns - 1)} " }.join.rstrip
@@ -145,7 +155,7 @@ elsif %w[view play].include?(command)
     elsif command == "view"
       files.each do |path|
         puts path if files.length > 1
-        show.call(view_image(path))
+        show.call(view_image(path, [columns * cell_width, rows * cell_height]))
         backend.close
         backend = nil
       end

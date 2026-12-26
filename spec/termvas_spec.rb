@@ -530,6 +530,25 @@ RSpec.describe Termvas do
     end
   end
 
+  it "views a JPEG photo as large as its PNG version, upright and on its side" do
+    skip "needs Tessel 0.6" unless Tessel.respond_to?(:size)
+
+    Dir.mktmpdir do |directory|
+      photo = Tessel::Image.new(400, 200, fill: "#3366cc")
+      jpeg = Tessel::JPEG.encode(photo)
+      exif = "Exif\0\0MM\0*".b + [8, 1, 0x112, 3, 1, 6, 0].pack("NnnnNnn")
+      turned = jpeg.sub("\xFF\xD8".b) { "\xFF\xD8\xFF\xE1".b + [exif.bytesize + 2].pack("n") + exif }
+      paths = { "a.jpg" => jpeg, "b.jpg" => turned, "a.png" => Tessel::PNG.encode(photo), "b.png" => Tessel::PNG.encode(photo.rotate(90)) }
+      paths.each { |name, bytes| File.binwrite(File.join(directory, name), bytes) }
+      [%w[--columns 30], %w[--grid 2 --columns 30]].each do |options|
+        cells = paths.keys.to_h { |name| [name, run_command("view", File.join(directory, name), *options).first.force_encoding("UTF-8").sub(/\A[ab]\.\w+ *$/, "").gsub(/\e\[[\d;]*m/, "")] }
+        expect(cells["a.jpg"]).to eq(cells["a.png"])
+        expect(cells["b.jpg"]).to eq(cells["b.png"])
+        expect(cells["a.jpg"]).not_to eq(cells["b.jpg"])
+      end
+    end
+  end
+
   it "plays the frames of a GIF or APNG file for their own time" do
     Dir.mktmpdir do |directory|
       File.write(File.join(directory, "flipbook.rb"), <<~RUBY)
