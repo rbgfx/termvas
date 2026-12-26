@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.9.0] - 2026-12-26
 
 - `termvas view` shows twice the detail from left to right in terminals without an image protocol, such as Terminal and tmux. It draws with characters that split into two by two pixels, such as `▚`. Pass `--protocol blocks` for the half blocks of earlier versions, and `protocol: :quadrants` to use the new ones in the backend.
 - Find JPEG files such as `IMG_1.JPG` in a folder on Linux, where an ending in capital letters was missed.
