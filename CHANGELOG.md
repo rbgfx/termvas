@@ -6,6 +6,7 @@
 - `termvas view` shows large JPEG photos sooner, by reading them at the size that the terminal needs. A photo of 12 megapixels takes about 0.9 seconds in place of 5.7 with half blocks. Needs a Tessel newer than 0.5.0.
 - `termvas play` reads large JPEG photos in the same way, so a slide show of them no longer waits several seconds for each.
 - Encode Sixel frames faster: about 20% for photos, and more than half for images with many colors. The output is the same.
+- Run the command with YJIT on Ruby 3.3 or newer. `termvas view` shows a large photo in about a third of the time.
 
 ## [0.7.0] - 2026-12-25
 
