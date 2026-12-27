@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Describe `Termvas::Backend` in the RBS signatures.
 - Show the other images when `termvas view` cannot read one of them, name that file, and exit with status 1. The command stopped with "unknown image format".
 - Pause `termvas play` with Space, go forward and back through the frames or the photos of a folder with the arrow keys, and quit with `q` or Escape.
 

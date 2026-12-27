@@ -15,6 +15,23 @@ module Termvas
     def enable_mouse_pixels: () -> void
   end
 
+  # Comes with "termvas/rbgl", and shows frames as a backend of an RBGL window or alone.
+  class Backend
+    attr_reader width: Integer
+    attr_reader height: Integer
+    attr_reader protocol: Symbol
+    attr_reader clipboard_text: String?
+    def initialize: (Integer width, Integer height, ?protocol: Symbol | String, ?fit: Symbol | String, ?max_fps: Numeric?, ?quantize: Symbol | String, ?tmux: bool | :auto, ?output: untyped, ?input: untyped, ?alt_screen: bool, ?inline: bool, ?smooth: bool, ?enlarge: bool | Integer, ?max_columns: Integer?, ?max_rows: Integer?, ?background: [Integer, Integer, Integer], **untyped) -> void
+    def open: () -> self
+    def present: (untyped framebuffer) -> untyped
+    def set_pixels: (String bytes, ?Integer width, ?Integer height) -> untyped
+    def poll_events: () -> Array[untyped]
+    def clipboard_available?: () -> bool
+    def clipboard_text=: (_ToS text) -> void
+    def should_close?: () -> boolish
+    def close: () -> untyped
+  end
+
   class InputParser
     def initialize: () -> void
     def feed: (String bytes) -> Array[Hash[Symbol, untyped]]
