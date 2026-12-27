@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Show the other images when `termvas view` cannot read one of them, name that file, and exit with status 1. The command stopped with "unknown image format".
+- Pause `termvas play` with Space, go through the frames of a pause with the right arrow key, and quit with `q` or Escape.
 
 ## [0.9.0] - 2026-12-26
 

@@ -73,7 +73,7 @@ termvas play frames/ --loop
 termvas play animation.gif
 ~~~
 
-Press Ctrl-C to stop playback and Ctrl-Z to suspend it.
+Press Space to pause playback and to go on, and the right arrow key to show the next frame during a pause. <code>q</code>, Escape, or Ctrl-C stops playback, and Ctrl-Z suspends it.
 
 GIF and APNG files play at their own speed unless you pass <code>--fps</code>.
 JPEG files need Tessel 0.5 or newer.

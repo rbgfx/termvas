@@ -472,6 +472,45 @@ RSpec.describe Termvas do
     end
   end
 
+  it "pauses playback, shows single frames, and quits" do
+    root = File.expand_path("..", __dir__)
+    Dir.mktmpdir do |directory|
+      reds = [40, 80, 120, 160]
+      reds.each { |red| File.binwrite(File.join(directory, "#{red}.png"), Tessel::PNG.encode(Tessel::Image.new(2, 2, fill: [red, 0, 0, 255]))) }
+      command = [Gem.ruby, "-I#{root}/lib", "#{root}/exe/termvas", "play", directory, "--loop", "--fps", "20", "--protocol", "blocks"]
+      PTY.spawn({ "COLORTERM" => "truecolor" }, *command) do |output, input, pid|
+        Timeout.timeout(20) do
+          # The colors that appear until nothing more comes for a while, which is ten frames long.
+          shown = lambda do
+            screen = +""
+            screen << output.readpartial(4096) while output.wait_readable(0.5)
+            screen.scan(/48;2;(\d+)/).flatten.map(&:to_i)
+          end
+          screen = +""
+          screen << output.readpartial(4096) until screen.include?("48;2;160")
+          input.write(" ")
+          paused = shown.call.last || screen.scan(/48;2;(\d+)/).last.first.to_i
+          expect(shown.call).to eq([])
+
+          2.times do
+            input.write("\e[C")
+            paused = reds.rotate(1)[reds.index(paused)]
+            expect(shown.call.uniq).to eq([paused])
+          end
+
+          input.write(" ")
+          screen = +""
+          screen << output.readpartial(4096) until reds.all? { |red| screen.include?("48;2;#{red};") }
+          input.write("q")
+          expect(Process.wait2(pid).last.exitstatus).to eq(0)
+        end
+      rescue Timeout::Error
+        Process.kill(:KILL, pid)
+        raise
+      end
+    end
+  end
+
   it "prints an inline image below the existing text" do
     output = StringIO.new
     input = Struct.new(:winsize).new([4, 4])
