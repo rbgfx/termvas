@@ -18,7 +18,7 @@ USAGE = <<~TEXT
   A folder stands for its PNG and JPEG files, and `termvas view -` reads an image from standard input.
   --grid shows N images side by side, with their names above them.
   --columns and --rows limit the size of an image to that many characters.
-  While a file plays, Space pauses and goes on, the right arrow key shows the next frame of a pause, and q quits.
+  While a file plays, Space pauses and goes on, the arrow keys pause and show the next or the previous frame, and q quits.
 TEXT
 
 # Numbers in the names count as numbers, so that frame10.png follows frame9.png.
@@ -201,12 +201,17 @@ elsif %w[view play].include?(command)
       deadline = clock.call
       paused = false
       animations = Hash.new { |cache, path| cache[path] = animation?(path) && naming(path) { read_animation(path) } }
-      frames = (repeat ? files.cycle : files.each).lazy.flat_map do |path|
+      frames_of = lambda do |file|
+        path = files[file]
         # The terminal can change its size between two photos.
         animations[path] || [[naming(path) { read_photo(path, terminal.size.zip([cell_width, cell_height]).map { |cells, size| cells * size }) }, nil]]
       end
-      frames.each do |image, delay|
+      file = frame = 0
+      frames = frames_of.call(file)
+      loop do
+        image, delay = frames[frame]
         show.call(image)
+        move = 1
         deadline = [deadline + (fps ? 1 / fps : delay || 0.1), clock.call].max
         loop do
           events = backend.poll_events
@@ -214,15 +219,31 @@ elsif %w[view play].include?(command)
           Process.kill(:TSTP, Process.pid) if suspend
           keys = events.filter_map { |event| event[:key] if event[:type] == :key_press }
           backend.close if keys.intersect?(%i[q escape])
-          step = paused && keys.include?(:right)
           paused = !paused if keys.count(:" ").odd?
+          step = keys.count(:right) - keys.count(:left)
+          paused = true if step != 0
+          unless repeat
+            step = 0 if step.negative? && file.zero? && frame.zero?
+            step = 0 if step.positive? && file == files.length - 1 && frame == frames.length - 1
+          end
           deadline = clock.call if paused
           remaining = deadline - clock.call
-          break if backend.should_close? || step || !(paused || remaining.positive?)
+          move = step <=> 0 if step != 0
+          break if backend.should_close? || step != 0 || !(paused || remaining.positive?)
           show.call(image) if paused && events.any? { |event| event[:type] == :resize }
           sleep(paused ? 0.05 : [remaining, 0.05].min)
         end
         break if backend.should_close?
+
+        frame += move
+        next if frame.between?(0, frames.length - 1)
+
+        file += move
+        break unless repeat || file.between?(0, files.length - 1)
+
+        file %= files.length
+        frames = frames_of.call(file)
+        frame = move.positive? ? 0 : frames.length - 1
       end
     end
   rescue ArgumentError, OptionParser::ParseError, SystemCallError, Tessel::Error => error

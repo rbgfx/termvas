@@ -492,15 +492,43 @@ RSpec.describe Termvas do
           paused = shown.call.last || screen.scan(/48;2;(\d+)/).last.first.to_i
           expect(shown.call).to eq([])
 
-          2.times do
-            input.write("\e[C")
-            paused = reds.rotate(1)[reds.index(paused)]
+          [1, 1, -1, -1, -1].each do |step|
+            input.write(step.positive? ? "\e[C" : "\e[D")
+            paused = reds.rotate(step)[reds.index(paused)]
             expect(shown.call.uniq).to eq([paused])
           end
 
           input.write(" ")
           screen = +""
           screen << output.readpartial(4096) until reds.all? { |red| screen.include?("48;2;#{red};") }
+          input.write("q")
+          expect(Process.wait2(pid).last.exitstatus).to eq(0)
+        end
+      rescue Timeout::Error
+        Process.kill(:KILL, pid)
+        raise
+      end
+    end
+  end
+
+  it "steps back to the last frame of the file before, and stops at both ends" do
+    root = File.expand_path("..", __dir__)
+    Dir.mktmpdir do |directory|
+      paths = [40, 80, 120].map do |red|
+        File.join(directory, "#{red}.png").tap { |path| File.binwrite(path, Tessel::PNG.encode(Tessel::Image.new(2, 2, fill: [red, 0, 0, 255]))) }
+      end
+      command = [Gem.ruby, "-I#{root}/lib", "#{root}/exe/termvas", "play", *paths, "--fps", "0.1", "--protocol", "blocks"]
+      PTY.spawn({ "COLORTERM" => "truecolor" }, *command) do |output, input, pid|
+        Timeout.timeout(20) do
+          screen = +""
+          screen << output.readpartial(4096) until screen.include?("48;2;40")
+          shown = %w[C C C D D D].map do |key|
+            input.write("\e[#{key}")
+            screen = +""
+            screen << output.readpartial(4096) while output.wait_readable(0.4)
+            screen[/48;2;(\d+)/, 1]&.to_i
+          end
+          expect(shown).to eq([80, 120, nil, 80, 40, nil])
           input.write("q")
           expect(Process.wait2(pid).last.exitstatus).to eq(0)
         end
