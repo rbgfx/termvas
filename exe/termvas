@@ -34,10 +34,13 @@ def animation?(path)
 end
 
 # Returns each frame with its delay. Flipbook 0.4.1 and older read only GIF files and do not report delays.
-def read_animation(path)
+# With a block, it yields each frame before it reads the next one, if Flipbook can do that.
+def read_animation(path, &block)
   require "flipbook"
+  Flipbook.each_frame(path, &block) if block && Flipbook.respond_to?(:each_frame)
   if Flipbook.respond_to?(:read_animation)
-    animation = Flipbook.read_animation(path)
+    # The library reads less by default, because it also reads files of strangers.
+    animation = Flipbook.read_animation(path, max_total_pixels: 500_000_000)
     animation.frames.zip(animation.delays)
   elsif File.binread(path, 4) == "GIF8"
     Flipbook.read(path).map { |frame| [frame, nil] }
@@ -61,7 +64,9 @@ def message(error) = "termvas: #{error.message.sub(/ @ \w+(?= - )/, "")}"
 
 # The first frame of an animation, or the image.
 def read_image(path, box)
-  File.binread(path, 4) == "GIF8" ? read_animation(path).first.first : read_photo(path, box)
+  return read_photo(path, box) unless File.binread(path, 4) == "GIF8"
+
+  read_animation(path) { |frame| return frame }.first.first
 end
 
 # Phones store many photos sideways. A large JPEG file is read at a part of its size, but not

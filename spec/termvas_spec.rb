@@ -625,7 +625,7 @@ RSpec.describe Termvas do
         module Flipbook
           Error = Class.new(StandardError)
           Animation = Struct.new(:frames, :delays)
-          def self.read_animation(_path)
+          def self.read_animation(_path, max_total_pixels:)
             colors = [[200, 0, 0, 255], [0, 200, 0, 255], [0, 0, 200, 255]]
             Animation.new(colors.map { |color| Tessel::Image.new(1, 2, fill: color) }, [Rational(1, 100), Rational(2, 5), Rational(1, 100)])
           end
@@ -645,6 +645,16 @@ RSpec.describe Termvas do
         expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be >= 0.42
       end
       expect(run_command("view", gif, load_path: [directory]).first.scan(/48;2;[\d;]+/)).to eq(["48;2;200;0;0"])
+      File.write(File.join(directory, "flipbook.rb"), <<~RUBY)
+        module Flipbook
+          Error = Class.new(StandardError)
+          def self.each_frame(_path)
+            yield Tessel::Image.new(1, 2, fill: "#00c800")
+            raise "read more than the first frame"
+          end
+        end
+      RUBY
+      expect(run_command("view", gif, load_path: [directory]).first.scan(/48;2;[\d;]+/)).to eq(["48;2;0;200;0"])
     end
   end
 
