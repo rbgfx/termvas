@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Print the version with `termvas -v`, and the help with `termvas help`, as the other commands of rbgfx do.
 - Play long screen recordings, with up to 500 million pixels in all frames, and show the first frame of a GIF file with `termvas view` without reading the others.
 - Describe `Termvas::Backend` in the RBS signatures.
 - Show the other images when `termvas view` cannot read one of them, name that file, and exit with status 1. The command stopped with "unknown image format".

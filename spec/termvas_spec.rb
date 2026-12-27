@@ -783,6 +783,8 @@ RSpec.describe Termvas do
 
   it "prints its version" do
     expect(run_command("--version").first).to eq("#{Termvas::VERSION}\n")
+    expect(run_command("-v")).to eq(run_command("--version"))
+    expect(run_command("help")).to eq(run_command("--help"))
   end
 
   it "prints its usage" do

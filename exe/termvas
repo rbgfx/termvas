@@ -120,9 +120,9 @@ if command == "doctor"
   puts "protocol: #{Termvas::Detector.protocol}"
   puts "terminal: #{ENV['TERM'] || 'unknown'}"
   puts "size: #{IO.console&.winsize&.join('x') || 'unknown'}"
-elsif %w[--help -h].include?(command)
+elsif %w[help --help -h].include?(command)
   puts USAGE
-elsif command == "--version"
+elsif %w[--version -v].include?(command)
   puts Termvas::VERSION
 elsif %w[view play].include?(command)
   begin
