@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.10.0] - 2026-12-28
 
 - Print the version with `termvas -v`, and the help with `termvas help`, as the other commands of rbgfx do.
 - Play long screen recordings, with up to 500 million pixels in all frames, and show the first frame of a GIF file with `termvas view` without reading the others.
