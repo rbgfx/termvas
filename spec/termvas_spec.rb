@@ -501,6 +501,8 @@ RSpec.describe Termvas do
     expect(play.call(images.map { |image| Tessel::PNG.encode(image) }.join, "--fps", "4")).to eq([[40, 80, 120], "", true])
     expect(play.call(ppm.join[0...-1], "--fps", "4")).to eq([[40, 80], "termvas: standard input: the last image is incomplete\n", false])
     expect(play.call("")).to eq([[], "termvas: standard input: no images\n", false])
+    expect(play.call("P6 99999999999 99999999999 255\n")).to eq([[], "termvas: standard input: an image is too large\n", false])
+    expect(play.call("P6 0 0 255\n")[1]).to eq("termvas: standard input: invalid PPM dimensions\n")
     expect(play.call("GIF89a")[1]).to include("needs PNG or PPM images")
     expect(play.call(ppm.join, "--loop")[1]).to include("no --loop")
   end

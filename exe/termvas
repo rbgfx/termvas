@@ -100,7 +100,11 @@ end
 # Returns the bytes of the next image of a stream, or nil at its end.
 def next_image(input)
   bytes = input.read(2) or return
-  read = ->(size) { input.read(size).tap { |part| raise ArgumentError, "the last image is incomplete" unless part&.bytesize == size } }
+  read = lambda do |size|
+    raise ArgumentError, "an image is too large" if size > 1 << 28
+
+    input.read(size).tap { |part| raise ArgumentError, "the last image is incomplete" unless part&.bytesize == size }
+  end
   if bytes == "P6"
     # The digit of P6, the width, the height, and the maximum.
     bytes << (input.gets or raise ArgumentError, "the last image is incomplete") until (numbers = bytes.gsub(/#.*/n, "").scan(/\d+/n)).length > 3
