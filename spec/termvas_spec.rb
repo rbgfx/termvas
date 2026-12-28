@@ -651,12 +651,12 @@ RSpec.describe Termvas do
       paths = { "a.jpg" => jpeg, "b.jpg" => turned, "a.png" => Tessel::PNG.encode(photo), "b.png" => Tessel::PNG.encode(photo.rotate(90)) }
       paths.each { |name, bytes| File.binwrite(File.join(directory, name), bytes) }
       [%w[--columns 30], %w[--grid 2 --columns 30]].each do |options|
-        cells = paths.keys.to_h { |name| [name, run_command("view", File.join(directory, name), *options).first.force_encoding("UTF-8").sub(/\A[ab]\.\w+ *$/, "").gsub(/\e\[[\d;]*m/, "")] }
+        cells = at_once(paths.keys) { |name| [name, run_command("view", File.join(directory, name), *options).first.force_encoding("UTF-8").sub(/\A[ab]\.\w+ *$/, "").gsub(/\e\[[\d;]*m/, "")] }.to_h
         expect(cells["a.jpg"]).to eq(cells["a.png"])
         expect(cells["b.jpg"]).to eq(cells["b.png"])
         expect(cells["a.jpg"]).not_to eq(cells["b.jpg"])
       end
-      cells = paths.keys.to_h { |name| [name, run_command("play", File.join(directory, name)).first.gsub(/\e\[[\d;]*m/, "")] }
+      cells = at_once(paths.keys) { |name| [name, run_command("play", File.join(directory, name)).first.gsub(/\e\[[\d;]*m/, "")] }.to_h
       expect(cells["a.jpg"]).to eq(cells["a.png"])
       expect(cells["b.jpg"]).to eq(cells["b.png"])
     end
