@@ -146,6 +146,201 @@ RSpec.describe Termvas do
     end
   end
 
+  it "contains images in the cells with an even height" do
+    { [100, 50, 80, 24] => [80, 40], [10, 3, 80, 24] => [10, 2], [1000, 1, 10, 10] => [10, 2], [1, 1000, 10, 10] => [1, 20], [7, 7, 3, 2] => [3, 2], [8, 5, 80, 2] => [6, 4],
+      [4, 5, 80, 24] => [4, 4], [1, 1, 1, 1] => [1, 2], [30, 30, 80, 10] => [20, 20] }.each do |sizes, expected|
+      expect(Termvas::Scaler.contain(*sizes)).to eq(expected), sizes.inspect
+    end
+    4.times { |index| expect { Termvas::Scaler.contain(*Array.new(4, 1).tap { |sizes| sizes[index] = 0 }) }.to raise_error(ArgumentError, "dimensions must be positive") }
+  end
+
+  it "scales to the exact mean of the covered pixels, and to one level around it when all pixels are opaque" do
+    random = Random.new(7)
+    { [13, 9] => [5, 4], [7, 3] => [6, 1], [5, 20] => [2, 7], [300, 2] => [7, 1], [2, 3] => [2, 2], [3, 2] => [2, 2] }.each do |(width, height), (columns, rows)|
+      [[255], [0, 60, 255]].each do |alphas|
+        pixels = Array.new(width * height) { [random.rand(256), random.rand(2) * 255, random.rand(256), alphas.sample(random: random)] }
+        overlap = ->(source, target, position) { (0...source).filter_map { |index| ([(index + 1r) * target, (position + 1r) * source].min - [index * target, position * source].max).then { |part| [index, part] if part.positive? } } }
+        expected = rows.times.to_a.product(columns.times.to_a).map do |y, x|
+          parts = overlap.call(height, rows, y).product(overlap.call(width, columns, x)).map { |(b, down), (a, right)| [pixels[b * width + a], down * right] }
+          alpha = parts.sum { |pixel, part| pixel[3] * part }
+          next [0, 0, 0, 0] if alpha.zero?
+
+          [*(0..2).map { |channel| parts.sum { |pixel, part| pixel[channel] * pixel[3] * part } / alpha }, alpha / (width * height)]
+        end
+        scaled, *size = Termvas::Scaler.area(pixels.flatten.pack("C*"), width, height, columns, rows)
+        errors = scaled.bytes.zip(expected.flatten).map { |value, mean| value - mean }
+
+        expect(size).to eq([columns, rows])
+        if alphas.one?
+          expect(errors.map(&:abs).max).to be <= 1
+          expect(errors.sum.fdiv(errors.length)).to be_between(-0.12, 0.12)
+        else
+          expect(errors.map(&:abs).max).to be <= 0.5
+        end
+      end
+      nearest = rows.times.flat_map { |y| columns.times.map { |x| y * height / rows * width + x * width / columns } }
+      expect(Termvas::Scaler.nearest([*0...width * height].pack("N*"), width, height, columns, rows).first.unpack("N*")).to eq(nearest)
+    end
+    expect { Termvas::Scaler.area(5, 1, 1, 2, 2) }.to raise_error(ArgumentError, "pixel buffer must be a String")
+  end
+
+  describe "on the screen" do
+    # Shows the output of an encoder like a terminal. A character has the shape of its pixels, and "default" stands for the colors of the terminal.
+    def show(output, screen = {})
+      row = column = 0
+      front = back = "default"
+      output.dup.force_encoding("UTF-8").scan(/\e\[([\d;]*)([A-Za-z])|(\r\n)|(.)/m) do |parameters, final, line, character|
+        case final
+        when "H" then row = column = 0
+        when "C" then column += parameters.to_i
+        when "m"
+          front = back = "default" if parameters == "0"
+          front = parameters.delete_prefix("38;") if parameters.start_with?("38;")
+          back = parameters.delete_prefix("48;") if parameters.start_with?("48;")
+        end
+        (row += 1) && column = 0 if line
+        next unless character
+
+        bits = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█".index(character)
+        screen[[row, column]] = Array.new(4) { |bit| bits[bit] == 1 ? front : back }
+        column += 1
+      end
+      expect([front, back]).to eq(%w[default default])
+      screen
+    end
+
+    # The two or four pixels of each character from its top left to its bottom right.
+    def cells(pixels, width, height, columns)
+      (0...height).step(2).to_a.product((0...width).step(columns).to_a).to_h do |y, x|
+        [[y / 2, x / columns], [y, y + 1].flat_map { |b| Array.new(2) { |index| yield(pixels[b * width + x + index % columns] || [0, 0, 0, 0]) } }]
+      end
+    end
+
+    def over(pixel, background)
+      pixel.first(3).zip(background).map { |channel, behind| ((channel * pixel[3] + behind * (255 - pixel[3])) / 255r).round }
+    end
+
+    # The squared distance to the nearest color of the xterm palette, whose first 16 colors a user can change.
+    let(:xterm) { [0, 95, 135, 175, 215, 255].repeated_permutation(3).to_a + Array.new(24) { |index| [8 + index * 10] * 3 } }
+
+    def distance(left, right) = left.zip(right).sum { |a, b| (a - b)**2 }
+
+    it "draws every frame over the one before, with 24-bit and with palette colors" do
+      random = Random.new(9)
+      { Termvas::Encoders::Blocks => 1, Termvas::Encoders::Quadrants => 2 }.each do |encoder, columns|
+        [[8, 6], [2, 2], [12, 4], *([[7, 5]] if columns == 1)].each do |width, height|
+          colors = Array.new(3) { Array.new(3) { random.rand(256) } + [[0, 255, 255, 99].sample(random: random)] }
+          background = Array.new(3) { random.rand(256) }
+          screens = [{}, {}]
+          before = nil
+          6.times do
+            pixels = Array.new(width * height) { colors.sample(random: random) }
+            # Quadrants have two colors, so every character gets the pixels of two.
+            (0...height).step(2) { |y| (0...width).step(2) { |x| pair = colors.sample(2, random: random); [0, 1, width, width + 1].each { |place| pixels[y * width + x + place] = pair.sample(random: random) } } } if columns == 2
+            pixels = pixels.zip(before).map { |now, old| random.rand(3).zero? ? now : old } if before && columns == 1
+            pixels[0, width * 2] = before[0, width * 2] if before && random.rand(2).zero?
+            bytes, previous = [pixels, before].map { |frame| frame&.flatten&.pack("C*") }
+            true_color, palette = [true, false].zip(screens).map { |full, screen| show(encoder.encode(bytes, width, height, previous: previous, truecolor: full, background: background), screen) }
+
+            expect(true_color).to eq(cells(pixels, width, height, columns) { |pixel| "2;#{over(pixel, background).join(";")}" })
+            distances = palette.transform_values { |shown| shown.map { |color| xterm[color.delete_prefix("5;").to_i - 16] } }.flat_map do |place, shown|
+              cells(pixels, width, height, columns) { |pixel| over(pixel, background) }[place].zip(shown).map { |wanted, drawn| [distance(wanted, drawn), xterm.map { |entry| distance(wanted, entry) }.min] }
+            end
+            expect(distances.map(&:first)).to eq(distances.map(&:last))
+            before = pixels
+          end
+        end
+      end
+    end
+
+    it "takes the nearest color of the xterm palette for every color" do
+      random = Random.new(10)
+      colors = Array.new(600) { |index| index.even? ? Array.new(3) { random.rand(256) } : Array.new(3) { (index * 255 / 599 + random.rand(-6..6)).clamp(0, 255) } }
+      colors.each do |color|
+        shown = xterm[Termvas::Encoders::Blocks.palette_index([*color, 255].pack("C*").unpack1("N")) - 16]
+        expect(distance(shown, color)).to eq(xterm.map { |entry| distance(entry, color) }.min), color.inspect
+      end
+    end
+
+    it "gives the four pixels of a character with more colors the two groups of the channel that varies most" do
+      random = Random.new(11)
+      60.times do
+        pixels = Array.new(4) { Array.new(3) { random.rand(256) } }
+        channel = (0..2).max_by { |index| pixels.map { |pixel| pixel[index] }.minmax.then { |low, high| high - low } }
+        low, high = pixels.map { |pixel| pixel[channel] }.minmax
+        groups = pixels.group_by { |pixel| pixel[channel] * 2 > low + high }.transform_values { |group| group.transpose.map { |values| (values.sum.fdiv(group.length)).round(half: :up) } }
+        output = Termvas::Encoders::Quadrants.encode(pixels.map { |pixel| [*pixel, 255] }.flatten.pack("C*"), 2, 2, truecolor: true)
+
+        expect(show(output).values).to eq([pixels.map { |pixel| "2;#{groups[pixel[channel] * 2 > low + high].join(";")}" }])
+      end
+      [[1, 2], [2, 1]].each { |size| expect { Termvas::Encoders::Quadrants.encode("\0" * 8, *size) }.to raise_error(ArgumentError, "width and height must be even") }
+    end
+
+    # Returns the palette in percent and the palette index of each pixel.
+    def read_sixel(output)
+      width, height = output[/\A\ePq"1;1;(\d+;\d+)/, 1].split(";").map(&:to_i)
+      body = output.sub(/\A\ePq"1;1;\d+;\d+/, "").delete_suffix("\e\\")
+      palette = body.scan(/#(\d+);2;(\d+);(\d+);(\d+)/).to_h { |index, *color| [index.to_i, color.map(&:to_i)] }
+      pixels = Array.new(width * height)
+      body.gsub(/#\d+;2;\d+;\d+;\d+/, "").split("-", -1).each_with_index do |band, top|
+        color = x = 0
+        band.scan(/#(\d+)|(\$)|!(\d+)(.)|(.)/) do |index, start, count, repeated, single|
+          color = index.to_i if index
+          x = 0 if index || start
+          next unless repeated || single
+
+          (count || 1).to_i.times do
+            6.times { |bit| pixels[(top * 6 + bit) * width + x] = color if ((repeated || single).ord - 63)[bit] == 1 }
+            x += 1
+          end
+        end
+      end
+      [palette, pixels, height]
+    end
+
+    it "draws Sixel images with the nearest color of the palette, and reuses bands of the frame before" do
+      random = Random.new(12)
+      percent = ->(color) { color.map { |channel| channel * 100 / 255 } }
+      fixed = [0, 51, 102, 153, 204, 255].repeated_permutation(3).to_a + Array.new(40) { |index| [index * 255 / 39] * 3 }
+      own = Array.new(9) { Array.new(3) { random.rand(256) } }
+      bands = {}
+      [[20, 13, nil], [20, 13, own], [3, 6, nil], [41, 1, own], [20, 13, nil]].each do |width, height, palette|
+        # Some rows repeat a color, which Sixel shortens, and some grays are close to a color of the cube.
+        pixels = Array.new(height) { |y| y % 3 == 0 ? [[random.rand(256)] * 3 + [255]] * width : Array.new(width) { Array.new(3) { random.rand(256) } + [[255, 128].sample(random: random)] } }.flatten(1)
+        options = palette ? { palette: palette } : { bands: bands }
+        output = Termvas::Encoders::Sixel.encode(pixels.flatten.pack("C*"), width, height, background: [10, 200, 30], **options)
+        expect(Termvas::Encoders::Sixel.encode(pixels.flatten.pack("C*"), width, height, background: [10, 200, 30], **options)).to eq(output)
+        defined_colors, drawn, = read_sixel(output)
+
+        expect(defined_colors.keys).to eq(drawn.uniq.sort)
+        choices = palette || fixed
+        expect(defined_colors).to eq(defined_colors.keys.to_h { |index| [index, percent.call(choices[index])] })
+        wanted = pixels.map { |pixel| over(pixel, [10, 200, 30]) }
+        # The fixed grays are whole numbers, so a gray can be one level farther away than the nearest.
+        errors = drawn.zip(wanted).map { |index, color| distance(choices[index], color) - choices.map { |entry| distance(entry, color) }.min }
+        expect(errors.max).to be <= (palette ? 0 : 24)
+        expect(errors.count(&:zero?)).to be > errors.length * 0.9
+      end
+      expect { Termvas::Encoders::Sixel.encode("\0" * 4, 1, 1, quantize: :other) }.to raise_error(ArgumentError, "unsupported Sixel quantizer: other; use :fixed or :median_cut")
+      expect { Termvas::Encoders::Sixel.encode("\0" * 4, 1, 1, quantize: "median_cut", palette: own) }.to raise_error(ArgumentError, "palette cannot be combined with median cut")
+    end
+
+    it "sends images to Kitty in parts of 4096 characters, compressed or not" do
+      noise = Random.new(13).bytes(4 * 60 * 40)
+      { { id: 7 } => [noise, 60, 40], { compress: false } => [noise, 60, 40], { compress: true, remote: true } => [noise[0, 16], 2, 2], { compress: false, id: 9 } => [noise[0, 3072], 32, 24] }.each do |options, (bytes, width, height)|
+        parts = Termvas::Encoders::Kitty.encode(bytes, width, height, **options).scan(/\e_G([^;]*);([^\e]*)\e\\/)
+        controls = parts.map { |control, _| control.split(",").to_h { |pair| pair.split("=") } }
+        compressed = options.fetch(:compress, true)
+        expect(controls.first).to eq({ "a" => "T", "f" => "32", "s" => width.to_s, "v" => height.to_s, "i" => options.fetch(:id, 1).to_s, "q" => "2", "m" => parts.one? ? "0" : "1", **(compressed ? { "o" => "z" } : {}) })
+        expect(controls.drop(1)).to eq(Array.new(parts.length - 1) { |index| { "q" => "2", "m" => index == parts.length - 2 ? "0" : "1" } })
+        expect(parts.map { |_, data| data.length }.then { |*others, last| others.uniq - [4096] + [last].select { |length| length > 4096 } }).to eq([])
+        data = parts.map(&:last).join.unpack1("m0")
+        expect(compressed ? Zlib::Inflate.inflate(data) : data).to eq(bytes)
+      end
+      expect(Termvas::Encoders::ITerm2.encode("png", width: 3, height: 4)).to eq("\e[H\e]1337;File=inline=1;width=3px;height=4px;preserveAspectRatio=1:cG5n\a")
+    end
+  end
+
   it "applies contain when fit is provided as a string" do
     input = Struct.new(:winsize) do
       def read_nonblock(_size, exception:) = nil
@@ -212,6 +407,94 @@ RSpec.describe Termvas do
 
     expect(keys.map { |event| event[:key] }).to eq(%i[up home f1 f5 f12 f1])
     expect(keys.last[:modifiers]).to eq([:shift])
+  end
+
+  describe "each key" do
+    def press(bytes) = Termvas::InputParser.new.feed(bytes)
+
+    it "has a name for the codes of xterm, VT220, and rxvt" do
+      letters = { "A" => :up, "B" => :down, "C" => :right, "D" => :left, "H" => :home, "F" => :end, "P" => :f1, "Q" => :f2, "R" => :f3, "S" => :f4 }
+      numbers = { 1 => :home, 2 => :insert, 3 => :delete, 4 => :end, 5 => :page_up, 6 => :page_down, 7 => :home, 8 => :end, 11 => :f1, 12 => :f2, 13 => :f3, 14 => :f4, 15 => :f5,
+                  17 => :f6, 18 => :f7, 19 => :f8, 20 => :f9, 21 => :f10, 23 => :f11, 24 => :f12, 9 => :unknown, 16 => :unknown, 22 => :unknown, 25 => :unknown }
+      letters.each { |letter, key| ["\e[", "\eO"].each { |start| expect(press("#{start}#{letter}")).to eq([{ type: :key_press, key: key }]) } }
+      numbers.each { |number, key| expect(press("\e[#{number}~")).to eq([{ type: :key_press, key: key }]) }
+      expect(press("\e[Z")).to eq([{ type: :key_press, key: :tab, modifiers: [:shift] }])
+      expect(press("\e[E\eOM")).to eq([{ type: :key_press, key: :E }, { type: :key_press, key: :M }])
+    end
+
+    it "names its modifiers" do
+      8.times do |bits|
+        names = %i[shift alt control].each_with_index.filter_map { |name, index| name if bits[index] == 1 }
+        expected = names.empty? ? {} : { modifiers: names }
+        expect(press("\e[1;#{bits + 1}A")).to eq([{ type: :key_press, key: :up, **expected }])
+        expect(press("\e[5;#{bits + 1}~")).to eq([{ type: :key_press, key: :page_up, **expected }])
+        expect(press("\e[<#{bits * 4 + 2};10;20M")).to eq([{ x: 9, y: 19, modifiers: names, type: :mouse_press, button: 2, button_name: :right }])
+      end
+      expect(press("\e[1;0A\e[1;17A")).to eq([{ type: :key_press, key: :up }] * 2)
+    end
+
+    it "gives the characters of the keyboard and those with Control or Alt" do
+      (32..126).each { |code| expect(press(code.chr)).to eq([{ type: :key_press, char: code.chr, key: code.chr.to_sym }]) }
+      special = { 3 => :close, 8 => :backspace, 127 => :backspace, 9 => :tab, 10 => :enter, 13 => :enter }
+      special.each { |code, key| expect(press(code.chr)).to eq([{ type: :key_press, char: code.chr, key: key }]) }
+      ((1..26).to_a - special.keys).each { |code| expect(press(code.chr)).to eq([{ type: :key_press, char: code.chr, key: ("a".ord + code - 1).chr.to_sym, modifiers: [:control] }]) }
+      expect([0, 28, 31, 128, 255].flat_map { |code| press(code.chr) }).to eq([])
+      expect(press("\ex\e\x01\e\r")).to eq([{ type: :key_press, char: "x", key: :x, modifiers: [:alt] }, { type: :key_press, char: "\x01", key: :a, modifiers: %i[alt control] }, { type: :key_press, char: "\r", key: :enter, modifiers: [:alt] }])
+      expect(press("\e\e[A")).to eq([{ type: :key_press, key: :escape }, { type: :key_press, key: :up }])
+    end
+
+    it "gives characters of two to four bytes whole, and skips bytes that belong to none" do
+      characters = ["\u0080", "\u07FF", "\u0800", "\uFFFD", "\u{10000}", "\u{10FFFF}", "\u{1F980}"]
+      parser = Termvas::InputParser.new
+      events = characters.join.b.each_char.flat_map { |byte| parser.feed(byte) }
+
+      expect(events).to eq(characters.map { |character| { type: :key_press, key: character.to_sym, char: character } })
+      # A cut character, a continuation byte, an overlong form, a surrogate, and a byte that UTF-8 never uses.
+      ["\xC3", "\xE6\x97", "\xF0\x9F\xA6", "\x80", "\xE0\x80\x80", "\xED\xA0\x80", "\xF5", "\xC1"].each do |bytes|
+        expect(press(bytes.b + "a".b).map { |event| event[:key] }).to eq([:a]), bytes.inspect
+      end
+    end
+
+    it "has a name on the keypad with the Kitty keyboard protocol" do
+      characters = "0123456789./*-+".chars.map(&:to_sym) + %i[enter = ,]
+      keys = characters + %i[left right up down page_up page_down home end insert delete]
+      expect(keys.each_index.flat_map { |index| press("\e[#{57_399 + index}u") }.map { |event| event[:key] }).to eq(keys)
+      expect([57_398, 57_427].flat_map { |code| press("\e[#{code}u") }).to eq([])
+    end
+
+    it "sends the character of the Kitty keyboard protocol only when it is one" do
+      codes = { 31 => 0, 32 => 1, 126 => 1, 128 => 1, 0xD7FF => 1, 0xD800 => 0, 0xDFFF => 0, 0xE000 => 0, 0xF8FF => 0, 0xF900 => 1, 0x10FFFF => 1, 0x110000 => 0 }
+      codes.each do |code, count|
+        expect(press("\e[#{code}u").length).to eq(count), code.to_s
+        expect(press("\e[0;;#{code}u").length).to eq(count), code.to_s
+      end
+      expect(press("\e[122;5u")).to eq([{ type: :key_press, char: "\x1A", key: :z, modifiers: [:control] }])
+      expect(press("\e[97;6u")).to eq([{ type: :key_press, char: "\x01", key: :a, modifiers: %i[shift control] }])
+      expect(press("\e[49;5u")).to eq([{ type: :key_press, char: "1", key: :"1", modifiers: [:control] }])
+      expect(press("\e[97;2u\e[49:33;2u")).to eq([{ type: :key_press, char: "a", key: :a, modifiers: [:shift] }, { type: :key_press, char: "!", key: :! }])
+      [9, 17, 33].each { |modifiers| expect(press("\e[97;#{modifiers}u")).to eq([]) }
+      expect(press("\e[97;65u")).to eq([{ type: :key_press, char: "a", key: :a }])
+    end
+  end
+
+  it "reads the mouse in every state, and positions left of and above the window" do
+    parse = ->(code, final = "M") { Termvas::InputParser.new.feed("\e[<#{code};-3;1#{final}").first }
+    expect(parse.call(0)).to eq({ x: -4, y: 0, modifiers: [], type: :mouse_press, button: 0, button_name: :left })
+    expect(parse.call(1, "m")).to eq({ x: -4, y: 0, modifiers: [], type: :mouse_release, button: 1, button_name: :middle })
+    expect(parse.call(129)).to eq({ x: -4, y: 0, modifiers: [], type: :mouse_press, button: 9, button_name: nil })
+    expect(parse.call(35)).to eq({ x: -4, y: 0, modifiers: [], type: :mouse_move, button: 3 })
+    expect([64, 65, 66, 67].map { |code| parse.call(code).values_at(:type, :dx, :dy) }).to eq([[:scroll, 0.0, 1.0], [:scroll, 0.0, -1.0], [:scroll, 1.0, 0.0], [:scroll, -1.0, 0.0]])
+  end
+
+  it "reads the same events however the input is split" do
+    bytes = "a\e[<0;-3;12M\e[1;5A\eOP\e[97:65;2;65u\e[200~x\r\ny\e[201~\u65E5\e[?25l\e[I\e[3~\e[<35;4;5m\e[O\e[?1016;1$y\e[<0;7;8mz".b
+    whole = Termvas::InputParser.new.feed(bytes)
+    expect(whole.map { |event| event[:type] }).to eq(%i[key_press mouse_press key_press key_press key_press paste key_press focus key_press mouse_move blur mouse_release key_press])
+    expect(whole[-2]).to eq({ x: 6, y: 7, modifiers: [], pixels: true, type: :mouse_release, button: 0, button_name: :left })
+    (1..9).each do |size|
+      parser = Termvas::InputParser.new
+      expect(bytes.scan(/.{1,#{size}}/mn).flat_map { |part| parser.feed(part) }).to eq(whole), "in parts of #{size}"
+    end
   end
 
   it "separates horizontal wheel steps and extra buttons" do
