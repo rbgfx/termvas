@@ -65,6 +65,15 @@ RSpec.describe Termvas do
     expect(Termvas::Encoders::Sixel.encode(pixels * 6, 1, 12, quantize: :median_cut, background: [255, 255, 255])).to include(";2;100;100;100")
   end
 
+  it "rounds the color of a transparent pixel over the background to the nearest level" do
+    [1, 77, 128, 254].each do |alpha|
+      pixels = (0..255).flat_map { |level| [level, 255 - level, 9, alpha] }.pack("C*")
+      colors = Termvas::Encoders::Blocks.encode(pixels, 256, 1, truecolor: true, background: [250, 3, 40]).scan(/\e\[38;2;(\d+);(\d+);(\d+)m/).map { |color| color.map(&:to_i) }
+      expected = (0..255).map { |level| [level, 255 - level, 9].zip([250, 3, 40]).map { |front, back| ((front * alpha + back * (255 - alpha)) / 255r).round } }
+      expect(colors).to eq(expected)
+    end
+  end
+
   it "draws backend frames over the background" do
     draw = lambda do |**options|
       output = StringIO.new
@@ -96,6 +105,11 @@ RSpec.describe Termvas do
 
     # Column by column, the top and bottom pixels are red/red, blue/blue, red/blue, blue/red, and red/blue.
     expect(encoded).to eq("\e[H\e[48;2;255;0;0m \e[48;2;0;0;255m \e[38;2;255;0;0m▀▄▀\e[0m\r\n")
+
+    # The second cell keeps one of the two colors in the other half.
+    green = [0, 255, 0, 255]
+    second = ->(top, bottom) { Termvas::Encoders::Blocks.encode([red, top, blue, bottom].flatten.pack("C*"), 2, 2, truecolor: true)[/▀(.*)\e\[0m/, 1] }
+    expect([second.call(green, red), second.call(blue, green)]).to eq(["\e[48;2;0;255;0m▄", "\e[38;2;0;255;0m▄"])
   end
 
   it "writes one Sixel pass for each color used in a band" do
@@ -357,6 +371,10 @@ RSpec.describe Termvas do
       _, drawn, = read_sixel(Termvas::Encoders::Sixel.encode(grays.flat_map { |gray| [*gray, 255] }.pack("C*"), 256, 1))
       # A gray of the palette is taken only when no color of the cube is closer.
       expect(drawn.first(256).zip(grays).select { |index, gray| distance(fixed[index], gray) > fixed.first(216).map { |color| distance(color, gray) }.min }).to eq([])
+      # These are nearly as close to a gray as to a color of the cube.
+      between = [[72, 115, 75], [77, 105, 117], [77, 120, 102], [78, 95, 126], [25, 75, 78], [48, 75, 87], [53, 90, 78], [58, 65, 87]]
+      _, drawn, = read_sixel(Termvas::Encoders::Sixel.encode(between.flat_map { |color| [*color, 255] }.pack("C*"), between.length, 1))
+      expect(drawn.first(between.length).zip(between).map { |index, color| distance(fixed[index], color) }).to eq(between.map { |color| fixed.map { |entry| distance(entry, color) }.min })
       many = Array.new(256) { |index| [index, 255 - index, index / 2, 255] }.flatten.pack("C*")
       expect(read_sixel(Termvas::Encoders::Sixel.encode(many, 16, 16, quantize: :median_cut)).first.length).to eq(256)
       expect { Termvas::Encoders::Sixel.encode("\0" * 4, 1, 1, quantize: :other) }.to raise_error(ArgumentError, "unsupported Sixel quantizer: other; use :fixed or :median_cut")
