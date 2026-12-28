@@ -182,6 +182,7 @@ RSpec.describe Termvas do
       expect(Termvas::Scaler.nearest([*0...width * height].pack("N*"), width, height, columns, rows).first.unpack("N*")).to eq(nearest)
     end
     expect { Termvas::Scaler.area(5, 1, 1, 2, 2) }.to raise_error(ArgumentError, "pixel buffer must be a String")
+    expect(Termvas::Scaler.nearest("abcdefgh", 2.0, 1.0, 4, "1")).to eq(["abcdabcdefghefgh", 4, 1])
   end
 
   describe "on the screen" do
@@ -227,6 +228,7 @@ RSpec.describe Termvas do
 
     it "draws every frame over the one before, with 24-bit and with palette colors" do
       random = Random.new(9)
+      nearest = Hash.new { |cache, color| cache[color] = xterm.map { |entry| distance(color, entry) }.min }
       { Termvas::Encoders::Blocks => 1, Termvas::Encoders::Quadrants => 2 }.each do |encoder, columns|
         [[8, 6], [2, 2], [12, 4], *([[7, 5]] if columns == 1)].each do |width, height|
           colors = Array.new(3) { Array.new(3) { random.rand(256) } + [[0, 255, 255, 99].sample(random: random)] }
@@ -244,13 +246,43 @@ RSpec.describe Termvas do
 
             expect(true_color).to eq(cells(pixels, width, height, columns) { |pixel| "2;#{over(pixel, background).join(";")}" })
             distances = palette.transform_values { |shown| shown.map { |color| xterm[color.delete_prefix("5;").to_i - 16] } }.flat_map do |place, shown|
-              cells(pixels, width, height, columns) { |pixel| over(pixel, background) }[place].zip(shown).map { |wanted, drawn| [distance(wanted, drawn), xterm.map { |entry| distance(wanted, entry) }.min] }
+              cells(pixels, width, height, columns) { |pixel| over(pixel, background) }[place].zip(shown).map { |wanted, drawn| [distance(wanted, drawn), nearest[wanted]] }
             end
             expect(distances.map(&:first)).to eq(distances.map(&:last))
             before = pixels
           end
         end
       end
+    end
+
+    it "draws a row again when only another row stayed the same" do
+      red, blue = [255, 0, 0, 255], [0, 0, 255, 255]
+      frame = ->(*rows) { rows.flat_map { |color| [color] * 8 }.flatten.pack("C*") }
+      [[[red] * 5, [red] * 4 + [blue]], [[blue] * 4 + [red], [blue] * 5]].each do |before, now|
+        [Termvas::Encoders::Blocks, Termvas::Encoders::Quadrants].each do |encoder|
+          output = encoder.encode(frame.call(*now), 4, 10, previous: frame.call(*before), truecolor: true)
+          expect(show(output).keys.map(&:first).uniq).to eq([4])
+        end
+      end
+    end
+
+    it "moves over characters that did not change, and keeps colors that are set" do
+      red, blue, black, white = [255, 0, 0, 255], [0, 0, 255, 255], [0, 0, 0, 255], [255] * 4
+      pack = ->(*pixels) { pixels.flatten.pack("C*") }
+      expect(Termvas::Encoders::Blocks.encode(pack.call(red, red, blue), 3, 1, previous: pack.call(red, red, red), truecolor: true)).to eq("\e[H\e[2C\e[38;2;0;0;255m\e[48;2;0;0;0m▀\e[0m\r\n")
+
+      # The second character needs one new color each time, with the opposite shape.
+      { [blue, black] => "\e[38;2;0;0;0m▄", [red, white] => "\e[48;2;255;255;255m▀" }.each do |(top, bottom), second|
+        output = Termvas::Encoders::Quadrants.encode(pack.call([red, red, top, top], [blue, blue, bottom, bottom]), 4, 2, truecolor: true)
+        expect(output).to eq("\e[H\e[38;2;255;0;0m\e[48;2;0;0;255m▀#{second}\e[0m\r\n")
+      end
+    end
+
+    it "tells pixels apart that differ by one level, and draws an almost opaque pixel over the background" do
+      near = [10, 11, 11, 10].flat_map { |level| [0, level, 0, 255] }.pack("C*")
+      expect(show(Termvas::Encoders::Quadrants.encode(near, 2, 2, truecolor: true)).values).to eq([%w[2;0;10;0 2;0;11;0 2;0;11;0 2;0;10;0]])
+      black = [0, 0, 0, 254].pack("C*") * 4
+      expect(show(Termvas::Encoders::Quadrants.encode(black, 2, 2, truecolor: true, background: [255] * 3)).values.flatten.uniq).to eq(["2;1;1;1"])
     end
 
     it "takes the nearest color of the xterm palette for every color" do
@@ -321,6 +353,12 @@ RSpec.describe Termvas do
         expect(errors.max).to be <= (palette ? 0 : 24)
         expect(errors.count(&:zero?)).to be > errors.length * 0.9
       end
+      grays = Array.new(256) { |level| [level] * 3 }
+      _, drawn, = read_sixel(Termvas::Encoders::Sixel.encode(grays.flat_map { |gray| [*gray, 255] }.pack("C*"), 256, 1))
+      # A gray of the palette is taken only when no color of the cube is closer.
+      expect(drawn.first(256).zip(grays).select { |index, gray| distance(fixed[index], gray) > fixed.first(216).map { |color| distance(color, gray) }.min }).to eq([])
+      many = Array.new(256) { |index| [index, 255 - index, index / 2, 255] }.flatten.pack("C*")
+      expect(read_sixel(Termvas::Encoders::Sixel.encode(many, 16, 16, quantize: :median_cut)).first.length).to eq(256)
       expect { Termvas::Encoders::Sixel.encode("\0" * 4, 1, 1, quantize: :other) }.to raise_error(ArgumentError, "unsupported Sixel quantizer: other; use :fixed or :median_cut")
       expect { Termvas::Encoders::Sixel.encode("\0" * 4, 1, 1, quantize: "median_cut", palette: own) }.to raise_error(ArgumentError, "palette cannot be combined with median cut")
     end
@@ -455,6 +493,34 @@ RSpec.describe Termvas do
       end
     end
 
+    it "takes only a letter or a sign after the start of a VT100 key" do
+      expect(press("\eO@\eO~")).to eq([{ type: :key_press, key: :"@" }, { type: :key_press, key: :"~" }])
+      alt = { type: :key_press, char: "O", key: :O, modifiers: [:alt] }
+      expect(press("\eO?\eO\x7F")).to eq([alt, { type: :key_press, char: "?", key: :"?" }, alt, { type: :key_press, char: "\x7F", key: :backspace }])
+    end
+
+    it "keeps no bytes that cannot start a character, or that belong to no other" do
+      ["\xC1", "\xF5", ""].each do |bytes|
+        parser = Termvas::InputParser.new
+        expect([parser.feed(bytes), parser.flush]).to eq([[], []]), bytes.inspect
+      end
+      expect(press("\xC3\xA9\x80a".b).map { |event| event[:key] }).to eq(%i[é a])
+      parser = Termvas::InputParser.new
+      parser.feed("\e")
+      expect([parser.flush, parser.feed("a")].flatten.map { |event| event[:key] }).to eq(%i[escape a])
+    end
+
+    it "knows which keys are down when the terminal reports releases" do
+      parser = Termvas::InputParser.new
+      parser.feed("\e[97u")
+      expect(parser.held?(:a)).to be(false)
+      expect(parser.feed("\e[97;1:1u\e[98;1:1u").map { |event| event.values_at(:type, :key) }).to eq([%i[key_press a], %i[key_press b]])
+      expect([parser.feed("\e[I"), parser.held?(:a), parser.held?(:b)]).to eq([[{ type: :focus }], true, true])
+      expect([parser.feed("\e[O"), parser.held?(:a), parser.held?(:b)]).to eq([[{ type: :blur }], false, false])
+      # Text without a key has no release.
+      expect(parser.feed("\e[0;;97u\e[0;;98u").map { |event| event.values_at(:type, :key) }).to eq([%i[key_press a], %i[key_press b]])
+    end
+
     it "has a name on the keypad with the Kitty keyboard protocol" do
       characters = "0123456789./*-+".chars.map(&:to_sym) + %i[enter = ,]
       keys = characters + %i[left right up down page_up page_down home end insert delete]
@@ -472,6 +538,9 @@ RSpec.describe Termvas do
       expect(press("\e[97;6u")).to eq([{ type: :key_press, char: "\x01", key: :a, modifiers: %i[shift control] }])
       expect(press("\e[49;5u")).to eq([{ type: :key_press, char: "1", key: :"1", modifiers: [:control] }])
       expect(press("\e[97;2u\e[49:33;2u")).to eq([{ type: :key_press, char: "a", key: :a, modifiers: [:shift] }, { type: :key_press, char: "!", key: :! }])
+      expect(press("\e[97;7u\e[97;8u").map { |event| event[:modifiers] }).to eq([%i[alt control], %i[shift alt control]])
+      expect(press("\e[96;5u\e[123;5u").map { |event| event[:char] }).to eq(["`", "{"])
+      expect(press("\e[0;;127u")).to eq([])
       [9, 17, 33].each { |modifiers| expect(press("\e[97;#{modifiers}u")).to eq([]) }
       expect(press("\e[97;65u")).to eq([{ type: :key_press, char: "a", key: :a }])
     end

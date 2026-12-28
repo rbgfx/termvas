@@ -17,7 +17,7 @@ module Termvas
     def contain(width, height, columns, rows)
       raise ArgumentError, "dimensions must be positive" unless [width, height, columns, rows].all?(&:positive?)
       scale = [1.0, columns.to_f / width, (rows * 2).to_f / height].min
-      [[(width * scale).floor, 1].max, [[((height * scale).floor / 2) * 2, 2].max, rows * 2].min]
+      [[(width * scale).floor, 1].max, [((height * scale).floor / 2) * 2, 2].max]
     end
 
     def nearest(bytes, width, height, target_width, target_height)
@@ -516,7 +516,6 @@ module Termvas
           events << event
         elsif @buffer.start_with?("\e[")
           match = @buffer.match(/\A\e\[([0-9;:]*)([A-Za-z~])/)
-          break unless match
           @buffer = @buffer.byteslice(match[0].bytesize..).to_s.b
           events.concat(control_sequence_events(match[1], match[2]))
         elsif @buffer.start_with?("\eO") && (@buffer.bytesize < 3 || @buffer.getbyte(2).between?(64, 126))
