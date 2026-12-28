@@ -4,6 +4,7 @@
 
 - Print errors of the command also with `RUBYOPT=-W0`, which turns warnings off.
 - Play a video from ffmpeg, or other PNG or PPM images that follow each other, with `termvas play -`.
+- Keep the terminal as it is when a process that the program forked ends. It left the alternate screen and turned the cursor on.
 
 ## [0.10.0] - 2026-12-28
 

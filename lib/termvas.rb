@@ -772,6 +772,7 @@ module Termvas
       return self if @opened
       @opened = true
       @mouse_tracking = false
+      @owner = Process.pid
       at_exit { restore }
       install_signal_handlers
       enter
@@ -787,6 +788,9 @@ module Termvas
     def restore
       return if @closed
       @closed = true
+      # A forked process that ends must not reset the terminal, which its parent still uses.
+      return if @owner && @owner != Process.pid
+
       restore_signal_handlers
       leave
     end

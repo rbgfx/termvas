@@ -451,6 +451,20 @@ RSpec.describe Termvas do
     peer&.close
   end
 
+  it "leaves the terminal to the parent when a forked process ends" do
+    skip "needs fork" unless Process.respond_to?(:fork)
+
+    script = <<~RUBY
+      terminal = Termvas::Terminal.new(input: File.open(File::NULL)).open
+      Process.wait(fork { exit })
+      terminal.write("still open")
+      terminal.close
+    RUBY
+    output, status = Open3.capture2(Gem.ruby, "-I#{File.expand_path("../lib", __dir__)}", "-rtermvas", "-e", script)
+    expect(status).to be_success
+    expect(output).to end_with("\e[?25lstill open\e[0m\e[?25h\e[?1049l")
+  end
+
   it "stops looped playback on Ctrl-C" do
     root = File.expand_path("..", __dir__)
     Dir.mktmpdir do |directory|
