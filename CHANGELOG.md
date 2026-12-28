@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Print errors of the command also with `RUBYOPT=-W0`, which turns warnings off.
+
 ## [0.10.0] - 2026-12-28
 
 - Print the version with `termvas -v`, and the help with `termvas help`, as the other commands of rbgfx do.

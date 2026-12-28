@@ -93,7 +93,7 @@ def view_image(path, box)
     end
   end
 rescue ArgumentError, SystemCallError => error
-  warn message(error)
+  $stderr.puts message(error)
 end
 
 # A larger factor returns the same picture with more detail.
@@ -258,6 +258,6 @@ elsif %w[view play].include?(command)
   backend&.close
   exit 1 if failed
 else
-  warn USAGE
+  $stderr.puts USAGE
   exit 1
 end
