@@ -16,6 +16,7 @@ USAGE = <<~TEXT
   options: [--columns N] [--rows N] [--enlarge] [--protocol NAME] [--background COLOR]
 
   A folder stands for its PNG and JPEG files, and `termvas view -` reads an image from standard input.
+  `termvas play -` shows PNG or PPM images that follow each other there, for example the frames of a video from ffmpeg.
   --grid shows N images side by side, with their names above them.
   --columns and --rows limit the size of an image to that many characters.
   While a file plays, Space pauses and goes on, the arrow keys pause and show the next or the previous frame, and q quits.
@@ -96,6 +97,27 @@ rescue ArgumentError, SystemCallError => error
   $stderr.puts message(error)
 end
 
+# Returns the bytes of the next image of a stream, or nil at its end.
+def next_image(input)
+  bytes = input.read(2) or return
+  read = ->(size) { input.read(size).tap { |part| raise ArgumentError, "the last image is incomplete" unless part&.bytesize == size } }
+  if bytes == "P6"
+    # The digit of P6, the width, the height, and the maximum.
+    bytes << (input.gets or raise ArgumentError, "the last image is incomplete") until (numbers = bytes.gsub(/#.*/n, "").scan(/\d+/n)).length > 3
+    width, height, maximum = numbers.drop(1).map(&:to_i)
+    bytes << read.call(width * height * (maximum < 256 ? 3 : 6))
+  elsif bytes == "\x89P".b
+    bytes << read.call(6)
+    loop do
+      size, type = (start = read.call(8)).unpack("Na4")
+      bytes << start << read.call(size + 4)
+      break bytes if type == "IEND"
+    end
+  else
+    raise ArgumentError, "play - needs PNG or PPM images, one after another"
+  end
+end
+
 # A larger factor returns the same picture with more detail.
 def shrink(image, width, height, factor)
   scale = [width.fdiv(image.width), height.fdiv(image.height), 1].min
@@ -140,6 +162,7 @@ elsif %w[view play].include?(command)
   limits = {}
   grid = nil
   backend = nil
+  keyboard = $stdin
   begin
     OptionParser.new(USAGE) do |options|
       options.on("--fps N", Float) { |value| fps = value }
@@ -159,7 +182,7 @@ elsif %w[view play].include?(command)
     failed = false
     background = Tessel::Color.pack(background).unpack("C3")
     show = lambda do |image|
-      backend ||= Termvas::Backend.new(image.width, image.height, protocol: protocol, max_fps: nil, inline: command == "view", smooth: command == "view", enlarge: enlarge, background: background, **limits)
+      backend ||= Termvas::Backend.new(image.width, image.height, protocol: protocol, max_fps: nil, inline: command == "view", smooth: command == "view", input: keyboard, enlarge: enlarge, background: background, **limits)
       backend.set_pixels(image.bytes, image.width, image.height)
     end
     terminal = Termvas::Terminal.new
@@ -205,6 +228,44 @@ elsif %w[view play].include?(command)
       clock = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }
       deadline = clock.call
       paused = false
+      # Returns the events since the last call and the keys among them.
+      listen = lambda do
+        events = backend.poll_events
+        suspend = events.any? { |event| event[:type] == :key_press && event[:key] == :z && event.fetch(:modifiers, []).include?(:control) }
+        Process.kill(:TSTP, Process.pid) if suspend
+        keys = events.filter_map { |event| event[:key] if event[:type] == :key_press }
+        backend.close if keys.intersect?(%i[q escape])
+        paused = !paused if keys.count(:" ").odd?
+        [events, keys]
+      end
+      if files.include?("-")
+        raise ArgumentError, "play - takes no other files and no --loop" if files.length > 1 || repeat
+
+        $stdin.binmode
+        keyboard = ($stdout.tty? && IO.console) || File.open(File::NULL)
+        until backend&.should_close?
+          late = clock.call - deadline > 1 / (fps || 10.0)
+          bytes = naming("-") { next_image($stdin) } or break
+          # When the terminal is too slow, frames are left out, so that a video keeps its speed.
+          next deadline += 1 / (fps || 10.0) if late
+
+          image = naming("-") { Tessel.decode(bytes) }
+          deadline = [deadline, clock.call].max + (1 / (fps || 10.0))
+          show.call(image)
+          loop do
+            events, = listen.call
+            deadline = clock.call if paused
+            break if backend.should_close? || !(paused || clock.call < deadline)
+
+            show.call(image) if paused && events.any? { |event| event[:type] == :resize }
+            sleep(paused ? 0.05 : (deadline - clock.call).clamp(0, 0.05))
+          end
+        end
+        raise ArgumentError, "standard input: no images" unless backend
+
+        backend.close
+        exit
+      end
       animations = Hash.new { |cache, path| cache[path] = animation?(path) && naming(path) { read_animation(path) } }
       frames_of = lambda do |file|
         path = files[file]
@@ -219,12 +280,7 @@ elsif %w[view play].include?(command)
         move = 1
         deadline = [deadline + (fps ? 1 / fps : delay || 0.1), clock.call].max
         loop do
-          events = backend.poll_events
-          suspend = events.any? { |event| event[:type] == :key_press && event[:key] == :z && event.fetch(:modifiers, []).include?(:control) }
-          Process.kill(:TSTP, Process.pid) if suspend
-          keys = events.filter_map { |event| event[:key] if event[:type] == :key_press }
-          backend.close if keys.intersect?(%i[q escape])
-          paused = !paused if keys.count(:" ").odd?
+          events, keys = listen.call
           step = keys.count(:right) - keys.count(:left)
           paused = true if step != 0
           unless repeat

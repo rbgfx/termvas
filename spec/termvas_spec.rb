@@ -472,6 +472,49 @@ RSpec.describe Termvas do
     end
   end
 
+  it "plays the images that follow each other in the standard input" do
+    root = File.expand_path("..", __dir__)
+    images = [40, 80, 120].map { |red| Tessel::Image.new(2, 2, fill: [red, 0, 0]) }
+    ppm = images.map { |image| Tessel::PPM.encode(image) }
+    ppm[1] = ppm[1].sub("\n", "\n# a comment with 12 34\n")
+    play = lambda do |input, *options|
+      output, error, status = Open3.capture3(Gem.ruby, "-I#{root}/lib", "#{root}/exe/termvas", "play", "-", "--protocol", "blocks", *options, stdin_data: input, binmode: true)
+      [output.scan(/48;2;(\d+);0;0/).flatten.map(&:to_i).uniq, error, status.success?]
+    end
+
+    expect(play.call(ppm.join)).to eq([[40, 80, 120], "", true])
+    expect(play.call(images.map { |image| Tessel::PNG.encode(image) }.join, "--fps", "20")).to eq([[40, 80, 120], "", true])
+    expect(play.call(ppm.join[0...-1])).to eq([[40, 80], "termvas: standard input: the last image is incomplete\n", false])
+    expect(play.call("")).to eq([[], "termvas: standard input: no images\n", false])
+    expect(play.call("GIF89a")[1]).to include("needs PNG or PPM images")
+    expect(play.call(ppm.join, "--loop")[1]).to include("no --loop")
+  end
+
+  it "reads the keys from the terminal while the standard input has images" do
+    root = File.expand_path("..", __dir__)
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "frames.ppm")
+      File.binwrite(path, Tessel::PPM.encode(Tessel::Image.new(2, 2, fill: "#280000")) * 500)
+      PTY.spawn("#{[Gem.ruby, "-I#{root}/lib", "#{root}/exe/termvas", "play", "-", "--fps", "5", "--protocol", "blocks"].shelljoin} < #{path.shellescape}") do |output, input, pid|
+        Timeout.timeout(20) do
+          screen = +""
+          screen << output.readpartial(4096) until screen.include?("\e[48;")
+          input.write("q")
+          # The program waits until the terminal has shown everything.
+          begin
+            output.readpartial(4096) while true
+          rescue EOFError, Errno::EIO
+            _, status = Process.wait2(pid)
+          end
+          expect(status.exitstatus).to eq(0)
+        end
+      rescue Timeout::Error
+        Process.kill(:KILL, pid)
+        raise
+      end
+    end
+  end
+
   it "pauses playback, shows single frames, and quits" do
     root = File.expand_path("..", __dir__)
     Dir.mktmpdir do |directory|

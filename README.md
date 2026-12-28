@@ -71,9 +71,12 @@ curl -s https://example.com/image.png | termvas view -
 termvas play frames/ --fps 10
 termvas play frames/ --loop
 termvas play animation.gif
+ffmpeg -loglevel error -i video.mp4 -vf fps=12,scale=160:-2 -f image2pipe -c:v ppm - | termvas play - --fps 12
 ~~~
 
 Press Space to pause playback and to go on. The right and left arrow keys pause and show the next or the previous frame, or photo of a folder. <code>q</code>, Escape, or Ctrl-C stops playback, and Ctrl-Z suspends it.
+
+<code>play -</code> shows PNG or PPM images that follow each other in the standard input, as [ffmpeg](https://ffmpeg.org/) writes the frames of a video. It leaves frames out when the terminal is too slow, so the video keeps its speed.
 
 GIF and APNG files play at their own speed unless you pass <code>--fps</code>.
 JPEG files need Tessel 0.5 or newer.
