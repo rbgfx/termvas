@@ -482,9 +482,10 @@ RSpec.describe Termvas do
       [output.scan(/48;2;(\d+);0;0/).flatten.map(&:to_i).uniq, error, status.success?]
     end
 
-    expect(play.call(ppm.join)).to eq([[40, 80, 120], "", true])
-    expect(play.call(images.map { |image| Tessel::PNG.encode(image) }.join, "--fps", "20")).to eq([[40, 80, 120], "", true])
-    expect(play.call(ppm.join[0...-1])).to eq([[40, 80], "termvas: standard input: the last image is incomplete\n", false])
+    # A busy computer skips images that are late.
+    expect(play.call(ppm.join, "--fps", "4")).to eq([[40, 80, 120], "", true])
+    expect(play.call(images.map { |image| Tessel::PNG.encode(image) }.join, "--fps", "4")).to eq([[40, 80, 120], "", true])
+    expect(play.call(ppm.join[0...-1], "--fps", "4")).to eq([[40, 80], "termvas: standard input: the last image is incomplete\n", false])
     expect(play.call("")).to eq([[], "termvas: standard input: no images\n", false])
     expect(play.call("GIF89a")[1]).to include("needs PNG or PPM images")
     expect(play.call(ppm.join, "--loop")[1]).to include("no --loop")
