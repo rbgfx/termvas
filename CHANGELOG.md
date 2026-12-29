@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.11.0] - 2026-12-30
 
 - Print errors of the command also with `RUBYOPT=-W0`, which turns warnings off.
 - Play a video from ffmpeg, or other PNG or PPM images that follow each other, with `termvas play -`.
